@@ -306,3 +306,32 @@ test("relatório com todas as contas: cada linha diz a conta; com uma só conta 
   assert.deepEqual(l.map((x) => x.Conta), ["BCI - Tesouraria", "ABSA - Financiamento", "ABSA - Financiamento"]);
   assert.equal("Conta" in C.relatorio(movs.map(({contaTexto, ...m}) => m), pags, r)[0], false);
 });
+
+test("encargos bancários: comissões, imposto de selo, IRPC e juros identificados e agrupados; transferências e vendas POS não", () => {
+  const e = (d, v = -10) => C.encargoBancario({descricao: d, valor: v});
+  const g = (d, v) => { const x = e(d, v); return x && x.grupo + " · " + x.categoria; };
+  assert.equal(g("IRPC COMISSAO"), "IRPC · IRPC sobre comissões");
+  assert.equal(g("IRPC IMPOSTO SELO"), "IRPC · IRPC sobre imposto de selo");
+  assert.equal(g("Debito do imposto de selo"), "Imposto de selo · Imposto de selo sobre serviços");
+  assert.equal(g("DEB IS Cobrança de Imposto de Selo"), "Imposto de selo · Imposto de selo sobre serviços");
+  assert.equal(g("Imp. Selo Crédito"), "Imposto de selo · Imposto de selo sobre crédito e juros");
+  assert.equal(g("Juros Devedores D/O - Conta à Ordem"), "Juros · Juros e encargos de crédito");
+  assert.equal(g("Comissão-Fecho TPA Loc. 0000228176"), "Comissões · Comissões de TPA/POS");
+  assert.equal(g("Comissao de Transferencia MTR"), "Comissões · Comissões de transferências");
+  assert.equal(g("Despesa de transf. Local AC-12SIR"), "Comissões · Comissões de transferências");
+  assert.equal(g("Custos com emissão de livro de cheques"), "Comissões · Comissões de cheques");
+  assert.equal(g("REG COMISSAO LIVRO DE CHEQUES", 500), "Devoluções de encargos · Comissões de cheques");
+  for (const [d, v] of [["Fecho TPA Loc. 0000228176", 25000], ["Transferencia MTR Cust Debit with charges", -10000], ["Transf. Telegr. SWIFT enviada Cust Debit with", -5000],
+    ["Devolução cheque Compens.", 3000000], ["TRANSF REF: SIR - FLEET SERVICE", -1000], ["Chq.Caixa 40689238", -5000], ["TRF : Mensalidade MARCO", 3861]])
+    assert.equal(e(d, v), null, d);
+  const movs = [{id: "1", data: "2026-11-02", descricao: "IRPC COMISSAO", valor: -540}, {id: "2", data: "2026-11-09", descricao: "IRPC COMISSAO", valor: -270},
+    {id: "3", data: "2026-11-05", descricao: "IRPC IMPOSTO SELO", valor: -10.8}, {id: "4", data: "2026-11-05", descricao: "Pagamento fornecedor", valor: -100}];
+  const grupos = C.agruparEncargos(movs);
+  assert.deepEqual(grupos.map((x) => [x.categoria, x.movimentos, x.valor, x.de, x.ate]),
+    [["IRPC sobre comissões", 2, -810, "2026-11-02", "2026-11-09"], ["IRPC sobre imposto de selo", 1, -10.8, "2026-11-05", "2026-11-05"]]);
+  const r = {pares: [], bancoSemPar: ["4"], tesourariaSemPar: [], encargos: ["1", "2", "3"]};
+  const s = C.resumo(movs, [], r);
+  assert.equal(s.encargos, 3); assert.equal(s.valorEncargos, -820.8);
+  assert.equal(C.relatorio(movs, [], r)[0].Estado, "Encargo bancário (não conciliável)");
+  assert.equal(C.relatorio(movs, [], r)[0].Encargo, "IRPC · IRPC sobre comissões");
+});

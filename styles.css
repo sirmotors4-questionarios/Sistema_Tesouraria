@@ -180,3 +180,7 @@
 
 /* Nº da conta ligado à designação escolhida: só leitura */
 #conc-conta-num[readonly]{background:#f3f5f7;color:#3d4852;cursor:default}
+/* Encargos bancários: linhas de grupo, de movimento e total */
+.conc-enc-grupo td{background:#f7f9fb}
+.conc-enc-mov td{font-size:.92em;color:#3d4852}
+.conc-enc-total td{border-top:2px solid #d6dde3}
