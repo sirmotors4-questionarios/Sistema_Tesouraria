@@ -335,3 +335,19 @@ test("encargos bancários: comissões, imposto de selo, IRPC e juros identificad
   assert.equal(C.relatorio(movs, [], r)[0].Estado, "Encargo bancário (não conciliável)");
   assert.equal(C.relatorio(movs, [], r)[0].Encargo, "IRPC · IRPC sobre comissões");
 });
+
+
+test("Fechos TPA: soma exacta de vários créditos, sem comissões nem mistura de terminais", () => {
+  const m = (id,valor,descricao="Fecho TPA Loc. 0000228176",conta="BCI") => ({id,valor,descricao,conta,data:"2026-12-01"});
+  const movs = [m("a",100),m("b",200),m("c",-5,"Comissão-Fecho TPA"),m("d",300,"Fecho TPA Loc. 0000228177"),m("e",200,undefined,"ABSA")];
+  const vd = {id:"VD:1",valor:300,data:"2026-12-01"};
+  const r = C.candidatosFechos(movs,[vd]);
+  assert.equal(C.fechoTPA(movs[2]),false);
+  assert.ok(r.some(p=>p.movs.join(",")==="a,b"));
+  assert.ok(r.every(p=>!p.movs.includes("c") && !p.movs.includes("e")));
+  const par = {...r.find(p=>p.movs.length===2),estado:"confirmado"};
+  const res = {pares:[par],bancoSemPar:[],tesourariaSemPar:[],encargos:[]};
+  assert.equal(C.resumo(movs,[vd],res).conciliados,2);
+  assert.equal(C.resumo(movs,[vd],res).valorConciliado,300);
+  assert.deepEqual(C.relatorio(movs,[vd],res).slice(0,2).map(x=>x["Valor Tesouraria"]),[100,200]);
+});

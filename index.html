@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-MZ"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#114736"><title>Tesouraria | Grupo SIR</title><link rel="stylesheet" href="./styles.css?v=20261211-4"></head>
+<html lang="pt-MZ"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#114736"><title>Tesouraria | Grupo SIR</title><link rel="stylesheet" href="./styles.css?v=20261211-5"></head>
 <body><div class="shell"><aside class="sidebar"><div class="brand"><div class="symbol">S</div><div><b>GRUPO SIR</b><small>Sistema de Tesouraria</small></div></div><p class="side-caption">GESTÃO FINANCEIRA</p><nav aria-label="Menu principal">
 <div class="nav-group-label">VISÃO GERAL</div>
 <button data-view="dashboard" class="nav active">◫ <span>Painel Geral</span></button>
@@ -65,7 +65,7 @@
 <div class="panel conc-passo" id="conc-passo3" hidden><div class="panel-head"><h3><span class="conc-num">3</span> Conciliação com a Tesouraria</h3><div class="actions"><button type="button" class="btn btn-primary" id="conc-gravar" title="Grava na base mãe as correspondências confirmadas (despesas e recibos)">Gravar conciliação</button><button type="button" class="btn" id="conc-csv">Exportar CSV</button><button type="button" class="btn" id="conc-xlsx">Exportar Excel</button></div></div>
 <div class="conc-linha conc-param"><label>De<input type="date" id="conc-de"></label><label>Até<input type="date" id="conc-ate"></label><label>Tolerância (dias)<input type="number" id="conc-tol" min="0" max="30" value="5"></label><button type="button" class="btn btn-primary" id="conc-executar">Conciliar</button><span class="note" id="conc-fonte-pag"></span></div>
 <div class="cards conc-cards" id="conc-resumo"></div>
-<div class="conc-tabs" role="tablist"><button type="button" class="conc-tab active" data-conc-tab="conciliados" role="tab">Conciliados</button><button type="button" class="conc-tab" data-conc-tab="sugeridos" role="tab">Sugestões</button><button type="button" class="conc-tab" data-conc-tab="banco" role="tab">Banco sem correspondência</button><button type="button" class="conc-tab" data-conc-tab="encargos" role="tab" title="Comissões, imposto de selo, IRPC e juros do banco: não têm documento na Tesouraria">Encargos bancários</button><button type="button" class="conc-tab" data-conc-tab="tesouraria" role="tab">Tesouraria sem correspondência</button><button type="button" class="conc-tab" data-conc-tab="gravados" role="tab">Já conciliados na base</button></div>
+<div class="conc-tabs" role="tablist"><button type="button" class="conc-tab active" data-conc-tab="conciliados" role="tab">Conciliados</button><button type="button" class="conc-tab" data-conc-tab="sugeridos" role="tab">Sugestões</button><button type="button" class="conc-tab" data-conc-tab="banco" role="tab">Banco sem correspondência</button><button type="button" class="conc-tab" data-conc-tab="fechos" role="tab">Fechos TPA / VD</button><button type="button" class="conc-tab" data-conc-tab="encargos" role="tab" title="Comissões, imposto de selo, IRPC e juros do banco: não têm documento na Tesouraria">Encargos bancários</button><button type="button" class="conc-tab" data-conc-tab="tesouraria" role="tab">Tesouraria sem correspondência</button><button type="button" class="conc-tab" data-conc-tab="gravados" role="tab">Já conciliados na base</button></div>
 <div class="table-wrap conc-tabela"><table><thead id="conc-res-head"></thead><tbody id="conc-res-body"></tbody></table></div>
 <p class="note">«Gravar conciliação» grava na base mãe as correspondências conciliadas (automáticas e confirmadas) de despesas e recibos. Cada movimento e cada documento só podem ser conciliados uma vez; para corrigir, use «Desfazer» em «Já conciliados na base».</p></div>
 <dialog id="conc-associar" class="conc-dialog"><form method="dialog"><h3>Associar movimento a pagamentos</h3><p id="conc-assoc-mov"></p><input type="search" id="conc-assoc-filtro" placeholder="Filtrar por fornecedor, requisição, despacho ou valor"><div class="conc-assoc-lista" id="conc-assoc-lista"></div><p id="conc-assoc-soma" class="note"></p><div class="dialog-actions"><button type="button" class="btn" id="conc-assoc-cancelar">Cancelar</button><button type="button" class="btn btn-primary" id="conc-assoc-ok" disabled>Associar</button></div></form></dialog>
@@ -91,10 +91,10 @@
   <p class="confirm-expense-warning">Esta operação não pode ser anulada através do formulário. A eliminação só será concluída após confirmação do SharePoint.</p>
   <div class="confirm-expense-actions"><button type="button" class="btn" id="delete-expense-cancel">Manter despesa</button><button type="button" class="btn btn-primary" id="delete-expense-confirm">Eliminar despesa</button></div>
 </dialog>
-<script src="./config.js?v=20261211-4"></script><script src="./tesouraria-data.js?v=20261211-4"></script><script src="./tesouraria-api.js?v=20261211-4"></script><script src="./app.js?v=20261211-4" defer></script>
-<script src="./conciliacao-core.js?v=20261211-4" defer></script>
-<script src="./conciliacao-import.js?v=20261211-4" defer></script>
-<script src="./conciliacao-ui.js?v=20261211-4" defer></script>
-<script src="./faturacao-core.js?v=20261211-4" defer></script>
-<script src="./faturacao-ui.js?v=20261211-4" defer></script>
-<script src="./bancos-ui.js?v=20261211-4" defer></script></body></html>
+<script src="./config.js?v=20261211-5"></script><script src="./tesouraria-data.js?v=20261211-5"></script><script src="./tesouraria-api.js?v=20261211-5"></script><script src="./app.js?v=20261211-5" defer></script>
+<script src="./conciliacao-core.js?v=20261211-5" defer></script>
+<script src="./conciliacao-import.js?v=20261211-5" defer></script>
+<script src="./conciliacao-ui.js?v=20261211-5" defer></script>
+<script src="./faturacao-core.js?v=20261211-5" defer></script>
+<script src="./faturacao-ui.js?v=20261211-5" defer></script>
+<script src="./bancos-ui.js?v=20261211-5" defer></script></body></html>

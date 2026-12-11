@@ -461,21 +461,27 @@
     const pares = [], bancoSemPar = [], tesourariaSemPar = [];
     // Decisões manuais mantêm-se: confirmados saem do cálculo; rejeitados não voltam a ser sugeridos.
     const confirmadosAntes = estado.confirmados;
-    const fixosM = new Set([...confirmadosAntes.map((p) => p.mov), ...estado.gravados]), fixosP = new Set(confirmadosAntes.flatMap((p) => p.pags));
+    const fixosM = new Set([...confirmadosAntes.flatMap((p) => p.movs || [p.mov]), ...estado.gravados]), fixosP = new Set(confirmadosAntes.flatMap((p) => p.pags));
     for (const g of grupos) {
       if (!g.conta) { semConta.push(...g.movs); bancoSemPar.push(...g.movs.filter((m) => !fixosM.has(m.id)).map((m) => m.id)); continue; }
       const docs = documentosDaConta(g.conta, {de, ate, tol, gravadas, docConc});
       jaConciliados += docs.jaConciliados;
       for (const a of docs.avisos) if (!estado.avisosRecibos.includes(a)) estado.avisosRecibos.push(a);
-      const livresG = [...docs.despesasLivres, ...docs.recibosLivres].filter((p) => !vistos.has(p.id));
+      const cadastro = contasActivas().find(c => String(c.ID_Conta) === g.conta.id);
+      const norm = v => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toUpperCase();
+      const empresa = norm(cadastro?.Empresa || cadastro?.Nome_Empresa);
+      const vendas = T("tbl_Faturas").filter(v => /^VDS?$/i.test(String(v.Tipo_Documento)) && !/anulad|cancel|estornad/i.test(String(v.Estado)) && v.ID_Documento && !docConc.has("vd|" + v.ID_Documento) && (!empresa || norm(v.Empresa) === empresa))
+        .map(v => ({id:"VD:"+v.ID_Documento,idDocumento:String(v.ID_Documento),tipo:"vd",valor:C.numero(v.Total),data:C.data(v.Data),requisicao:String(v.Documento),fornecedor:String(v.Cliente || ""),empresa:String(v.Empresa || ""),estado:"VD",conta:g.conta.numero}))
+        .filter(v => v.valor > 0 && v.data && (!de || v.data >= de) && (!ate || v.data <= ate));
+      const livresG = [...docs.despesasLivres, ...docs.recibosLivres, ...vendas].filter((p) => !vistos.has(p.id));
       for (const p of livresG) {
         if (!naLista.has(p.id)) { naLista.add(p.id); todosDocs.push(p); }
         if (!docGrupos.has(p.id)) docGrupos.set(p.id, new Set());
         docGrupos.get(p.id).add(g.conta.id);
       }
       const movLivres = g.movs.filter((m) => !fixosM.has(m.id)), pagLivres = livresG.filter((p) => !fixosP.has(p.id));
-      const r1 = C.conciliar(movLivres, pagLivres.filter((p) => p.tipo !== "recibo"), {toleranciaDias: tol});
-      const r2 = C.conciliar(movLivres, pagLivres.filter((p) => p.tipo === "recibo"), {toleranciaDias: tol, sentido: "credito"});
+      const r1 = C.conciliar(movLivres, pagLivres.filter((p) => p.tipo !== "recibo" && p.tipo !== "vd"), {toleranciaDias: tol});
+      const r2 = C.conciliar(movLivres.filter(m => !C.fechoTPA(m)), pagLivres.filter((p) => p.tipo === "recibo"), {toleranciaDias: tol, sentido: "credito"});
       const ps = [...r1.pares, ...r2.pares], comPar = new Set(ps.map((p) => p.mov)), pagComPar = new Set(ps.flatMap((p) => p.pags));
       pares.push(...ps);
       bancoSemPar.push(...movLivres.filter((m) => !comPar.has(m.id)).map((m) => m.id));
@@ -488,7 +494,7 @@
     estado.pagamentos = todosDocs; estado.docGrupos = docGrupos;
     estado.docsJaConciliados = jaConciliados;
     const idsMov = new Set(estado.movimentos.map((m) => m.id)), idsPag = new Set(estado.pagamentos.map((p) => p.id));
-    estado.confirmados = confirmadosAntes.filter((p) => idsMov.has(p.mov) && p.pags.every((id) => idsPag.has(id)));
+    estado.confirmados = confirmadosAntes.filter((p) => (p.movs || [p.mov]).every(id => idsMov.has(id)) && p.pags.every((id) => idsPag.has(id)));
     const aceites = pares.filter((p) => !p.pags.some((id) => estado.rejeitados.has(p.mov + "|" + id)));
     const recusados = pares.filter((p) => !aceites.includes(p));
     estado.resultado = {
@@ -506,6 +512,7 @@
       m.encargo = e; encargos.push(id); return false;
     });
     estado.resultado.encargos = encargos;
+    estado.fechoCandidatos = C.candidatosFechos(estado.resultado.bancoSemPar.map(id => Mx.get(id)).filter(Boolean), todosDocs.filter(p => p.tipo === "vd" && estado.resultado.tesourariaSemPar.includes(p.id)), {toleranciaDias:tol}).filter(p => !estado.todasContas || p.movs.every(id => docGrupos.get(p.pags[0])?.has(Mx.get(id)?.idContaCad)));
     estado.desactualizado = false;
     $("conc-executar").textContent = "Conciliar";
     const nDesp = todosDocs.filter((p) => p.tipo !== "recibo").length, nRec = todosDocs.length - nDesp;
@@ -537,14 +544,14 @@
       (estado.desactualizado ? '<p class="conc-aviso">Os movimentos ou a conta mudaram. Clique em «Conciliar novamente».</p>' : "");
     document.querySelectorAll("[data-conc-tab]").forEach((b) => {
       b.classList.toggle("active", b.dataset.concTab === estado.tab);
-      const n = {conciliados: s.conciliados, sugeridos: s.sugeridos, banco: s.bancoSemPar, encargos: s.encargos, tesouraria: s.tesourariaSemPar, gravados: estado.gravados.length}[b.dataset.concTab];
+      const n = {conciliados: s.conciliados, sugeridos: s.sugeridos, banco: s.bancoSemPar, encargos: s.encargos, tesouraria: s.tesourariaSemPar, gravados: estado.gravados.length, fechos: res.bancoSemPar.filter(id => C.fechoTPA(porMov().get(id))).length}[b.dataset.concTab];
       b.dataset.n = n;
     });
     const M = porMov(), P = porPag();
     const descPags = (ids) => ids.map((id) => P.get(id)).filter(Boolean);
     const colPar = '<tr><th>Data banco</th><th>Descritivo banco</th><th class="num">Valor</th><th>Requisição / recibo</th><th>Fornecedor / cliente</th><th>Despacho / Ref.</th><th>Data</th><th>Motivos</th><th></th></tr>';
     const linhaPar = (p, botoes) => {
-      const m = M.get(p.mov), ps = descPags(p.pags);
+      const original = M.get(p.mov), ms = (p.movs || [p.mov]).map(id => M.get(id)).filter(Boolean), m = p.movs ? {...original, descricao: ms.length + " fecho(s) · " + ms.map(x => dataPt(x.data)+" "+mt(x.valor)).join("; "), valor:ms.reduce((n,x)=>n+x.valor,0)} : original, ps = descPags(p.pags);
       return '<tr data-mov="' + esc(p.mov) + '"><td>' + esc(dataPt(m?.data)) + contaNaLinha(m) + '</td><td class="conc-wrap">' + esc(m?.descricao) + '</td><td class="num">' + esc(mt(Math.abs(m?.valor || 0))) + "</td>" +
         "<td>" + ps.map((x) => esc(x.requisicao)).join("<br>") + '</td><td class="conc-wrap">' + ps.map((x) => esc(x.fornecedor)).join("<br>") + "</td>" +
         "<td>" + ps.map((x) => esc([x.despacho, x.referencia].filter(Boolean).join(" / ") || "—")).join("<br>") + "</td><td>" + ps.map((x) => esc((x.data ? dataPt(x.data) : "sem saída"))).join("<br>") + "</td>" +
@@ -562,6 +569,15 @@
       body = res.pares.filter((p) => p.estado === "sugerido").map((p) => linhaPar(p, p.diferenca
         ? '<span class="conc-chip amb" title="O nº do cheque é igual mas o valor não: corrija o valor ou a referência na Tesouraria">Valor diferente</span><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>'
         : '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')).join("");
+    } else if (estado.tab === "fechos") {
+      head = '<tr><th>Conta / terminal</th><th>Período e movimentos</th><th>Valor bruto</th><th>VD / empresa</th><th>Diferença</th><th>Acção</th></tr>';
+      const livres = new Set(res.bancoSemPar), docs = new Set(res.tesourariaSemPar);
+      const candidatos = (estado.fechoCandidatos || []).filter(p => p.movs.every(id => livres.has(id)) && docs.has(p.pags[0]));
+      body = candidatos.map(p => {
+        const ms = p.movs.map(id => M.get(id)), vd = P.get(p.pags[0]);
+        return '<tr><td>'+esc(ms[0].contaTexto || ms[0].conta || contaSeleccionada().texto)+' / '+esc(p.terminal || "não indicado")+'</td><td>'+esc(ms.map(m=>dataPt(m.data)+" · "+m.descricao+" · "+mt(m.valor)).join("; "))+'</td><td>'+esc(mt(vd.valor))+'</td><td>'+esc(vd.requisicao+" · "+vd.empresa)+'</td><td>0,00</td><td><button class="btn btn-primary conc-mini" type="button" data-res="confirmar-fecho" data-k="'+(estado.fechoCandidatos.indexOf(p))+'">Confirmar VD</button></td></tr>';
+      }).join("");
+      body += res.bancoSemPar.map(id=>M.get(id)).filter(C.fechoTPA).map(m=>'<tr><td>'+esc(m.contaTexto || m.conta || contaSeleccionada().texto)+'</td><td>'+esc(dataPt(m.data)+" · "+m.descricao)+'</td><td>'+esc(mt(m.valor))+'</td><td colspan="3">Fecho por justificar</td></tr>').join("");
     } else if (estado.tab === "banco") {
       const temRecibos = estado.pagamentos.some((p) => p.tipo === "recibo");
       head = '<tr><th>Data</th><th>Descritivo</th><th>Referência</th><th class="num">Débito</th><th class="num">Crédito</th><th></th></tr>';
@@ -598,13 +614,20 @@
     const b = e.target.closest("[data-res]"); if (!b || !estado.resultado) return;
     const mov = b.closest("tr").dataset.mov, res = estado.resultado;
     const par = res.pares.find((p) => p.mov === mov);
-    if (b.dataset.res === "confirmar" && par && !par.diferenca) {
+    if (b.dataset.res === "confirmar-fecho") {
+      const p = estado.fechoCandidatos?.[Number(b.dataset.k)];
+      if (!p || estado.desactualizado || !p.movs.every(id=>res.bancoSemPar.includes(id)) || !res.tesourariaSemPar.includes(p.pags[0])) return;
+      if (!confirm("Confirma que a VD corresponde a todos os fechos, à empresa, conta e terminal indicados?")) return;
+      p.estado = "confirmado"; res.pares.push(p); estado.confirmados.push(p);
+      res.bancoSemPar = res.bancoSemPar.filter(id => !p.movs.includes(id));
+      res.tesourariaSemPar = res.tesourariaSemPar.filter(id => !p.pags.includes(id));
+    } else if (b.dataset.res === "confirmar" && par && !par.diferenca) {
       par.estado = "confirmado"; estado.confirmados.push(par);
     } else if ((b.dataset.res === "rejeitar" || b.dataset.res === "desfazer") && par) {
       res.pares = res.pares.filter((p) => p !== par);
       estado.confirmados = estado.confirmados.filter((p) => p.mov !== mov);
       if (b.dataset.res === "rejeitar" || par.estado === "automatico") par.pags.forEach((id) => estado.rejeitados.add(mov + "|" + id));
-      res.bancoSemPar.push(mov); res.tesourariaSemPar.push(...par.pags);
+      res.bancoSemPar.push(...(par.movs || [mov])); res.tesourariaSemPar.push(...par.pags);
     } else if (b.dataset.res === "associar") { abrirAssociar(mov); return; }
     else if (b.dataset.res === "enc-ver") { const k = b.dataset.k; if (estado.encAberto.has(k)) estado.encAberto.delete(k); else estado.encAberto.add(k); }
     else if (b.dataset.res === "nao-encargo") {
@@ -624,6 +647,7 @@
   let associarMov = null;
   function abrirAssociar(mov) {
     const m = porMov().get(mov); if (!m) return;
+    if (C.fechoTPA(m)) { estado.tab = "fechos"; desenharResultado(); return; }
     associarMov = m;
     $("conc-assoc-mov").textContent = dataPt(m.data) + " · " + m.descricao + " · " + mt(Math.abs(m.valor)) + " MT" + (m.valor > 0 ? " (entrada: associar a recibos)" : "");
     $("conc-assoc-filtro").value = "";
@@ -634,7 +658,7 @@
     const P = porPag(), alvo = Math.abs(associarMov.valor), f = $("conc-assoc-filtro").value.trim().toLowerCase();
     const marcados = new Set([...document.querySelectorAll("#conc-assoc-lista input:checked")].map((i) => i.value));
     const credito = associarMov.valor > 0;
-    const livres = estado.resultado.tesourariaSemPar.map((id) => P.get(id)).filter((p) => p && (p.tipo === "recibo") === credito)
+    const livres = estado.resultado.tesourariaSemPar.map((id) => P.get(id)).filter((p) => p && p.tipo !== "vd" && (p.tipo === "recibo") === credito)
       .filter((p) => !estado.todasContas || !!estado.docGrupos?.get(p.id)?.has(associarMov.idContaCad)) // só documentos da conta do movimento
       .filter((p) => !f || [p.requisicao, p.fornecedor, p.despacho, p.referencia, mt(p.valor), String(p.valor)].join(" ").toLowerCase().includes(f))
       .sort((a, b) => Math.abs(a.valor - alvo) - Math.abs(b.valor - alvo));
@@ -677,8 +701,14 @@
     if (!estado.resultado || estado.desactualizado) { progresso("Concilie antes de gravar.", "conc-erro"); return; }
     if (!escrita()) { progresso("Para gravar, ligue a base de dados e indique o endpoint de escrita do Power Automate (V9).", "conc-erro"); return; }
     const M = porMov(), P = porPag(), naBase = idsBase(), conta = contaSeleccionada();
-    const ligacoes = [], semId = [], foraBase = [];
+    const ligacoes = [], lotesVD = [], semId = [], foraBase = [];
     for (const p of estado.resultado.pares.filter((x) => x.estado !== "sugerido" && !x.diferenca)) {
+      if (p.movs) {
+        const ms = p.movs.map(id => M.get(id)), vd = P.get(p.pags[0]);
+        if (!vd?.idDocumento || ms.length > LOTE_LIG || ms.some(m => !m?.idBase || !naBase.has(m.idBase))) { foraBase.push(p); continue; }
+        lotesVD.push(ms.map(m => ({ID_Movimento:m.idBase,Tipo_Documento:"vd",ID_Documento:vd.idDocumento,Documento:vd.requisicao,Valor:m.valor,Valor_Banco:m.valor,Data_Banco:m.data,Descritivo_Banco:m.descricao,Conta:m.conta || conta.numero,Pontos:p.pontos,Motivos:p.motivos.join("; "),Metodo:"confirmado"})));
+        continue;
+      }
       const m = M.get(p.mov), ps = p.pags.map((id) => P.get(id));
       if (!m || !m.idBase || (consultaTemBase() || sessao.movimentos.length ? !naBase.has(m.idBase) : false)) { foraBase.push(p); continue; }
       if (ps.some((x) => !x || !(x.tipo === "recibo" ? x.idRecibo : x.idDocumento))) { semId.push(p); continue; }
@@ -687,19 +717,20 @@
         Documento: String(x.requisicao || "").slice(0, 80), Valor: Math.round(x.valor * 100) / 100, Data_Banco: m.data, Valor_Banco: Math.round(m.valor * 100) / 100,
         Descritivo_Banco: String(m.descricao || "").slice(0, 250), Conta: (estado.todasContas ? m.conta : conta.numero) || m.conta || "", Pontos: p.pontos, Motivos: p.motivos.join("; ").slice(0, 250), Metodo: metodo});
     }
-    if (!ligacoes.length) {
+    if (!ligacoes.length && !lotesVD.length) {
       progresso(foraBase.length ? "Grave primeiro o extracto na base mãe (passo 2): as conciliações ligam-se aos movimentos gravados." : semId.length ? "As despesas conciliadas não têm ID_Despesa nem Nr na consulta: não é possível gravá-las." : "Não há correspondências conciliadas para gravar (confirme as sugestões primeiro).", "conc-erro");
       return;
     }
     const b = $("conc-gravar"); b.disabled = true;
     let gravadas = 0;
     try {
-      for (let i = 0; i < ligacoes.length; i += LOTE_LIG) {
-        const lote = ligacoes.slice(i, i + LOTE_LIG);
-        progresso("A gravar a conciliação no Power Automate… " + (i + lote.length) + " de " + ligacoes.length + ".", "conc-a-ler");
+      const lotes = [...lotesVD];
+      for (let i = 0; i < ligacoes.length; i += LOTE_LIG) lotes.push(ligacoes.slice(i,i+LOTE_LIG));
+      for (const lote of lotes) {
+        progresso("A gravar a conciliação no Power Automate… " + lote.length + " ligação(ões).", "conc-a-ler");
         const r = await ctx().escrever({operacao: "banco.conciliar", id_pedido: crypto.randomUUID(), ligacoes: lote});
         gravadas += Number(r.ligacoes) || 0;
-        sessao.conciliacoes.push(...lote.map((l) => ({...l, ID_Conciliacao: l.Tipo_Documento + "|" + l.ID_Documento})));
+        sessao.conciliacoes.push(...lote.map((l) => ({...l, ID_Conciliacao: l.Tipo_Documento + "|" + l.ID_Documento + (l.Tipo_Documento === "vd" ? "@" + l.ID_Movimento : "")})));
         window.TES_BASE_DADOS?.registarLigacoes(lote.filter((l) => l.Tipo_Documento === "recibo").map((l) => ({ID_Ligacao: l.ID_Documento + "@" + l.ID_Movimento, ID_Recibo: l.ID_Documento, Data_Banco: l.Data_Banco, Valor: l.Valor, Descritivo_Banco: l.Descritivo_Banco, Conta: l.Conta})));
       }
       estado.confirmados = []; executar(); estado.tab = "gravados"; desenharResultado(); avisarBancos();
@@ -711,11 +742,13 @@
   async function desfazerBase(mov, botao) {
     const m = porMov().get(mov);
     if (!m?.idBase || !escrita()) { progresso("Para desfazer na base mãe é preciso o endpoint de escrita do Power Automate.", "conc-erro"); return; }
-    if (!confirm("Remover da base mãe a conciliação deste movimento (" + dataPt(m.data) + ", " + mt(Math.abs(m.valor)) + " MT)?")) return;
+    const todas = conciliacoesBase(), vdIds = new Set(todas.filter(l => l.ID_Movimento === m.idBase && l.Tipo_Documento === "vd").map(l => l.ID_Documento));
+    const alvos = [...new Set([m.idBase, ...todas.filter(l=>l.Tipo_Documento==="vd" && vdIds.has(l.ID_Documento)).map(l=>l.ID_Movimento)])];
+    if (!confirm((alvos.length > 1 ? "Será desfeita toda a VD (" + alvos.length + " fechos). " : "") + "Remover da base mãe a conciliação deste movimento (" + dataPt(m.data) + ", " + mt(Math.abs(m.valor)) + " MT)?")) return;
     botao.disabled = true;
     try {
-      const r = await ctx().escrever({operacao: "banco.desfazer", id_pedido: crypto.randomUUID(), movimentos: [m.idBase]});
-      sessao.desfeitos.add(m.idBase); sessao.conciliacoes = sessao.conciliacoes.filter((l) => l.ID_Movimento !== m.idBase);
+      const r = await ctx().escrever({operacao: "banco.desfazer", id_pedido: crypto.randomUUID(), movimentos: alvos});
+      alvos.forEach(id=>sessao.desfeitos.add(id)); sessao.conciliacoes = sessao.conciliacoes.filter(l=>!alvos.includes(l.ID_Movimento));
       executar(); avisarBancos();
       progresso(String(r.mensagem || "Conciliação removida.") + " O movimento voltou a estar por conciliar.", "conc-ok");
     } catch (e) { progresso(e.message, "conc-erro"); botao.disabled = false; }

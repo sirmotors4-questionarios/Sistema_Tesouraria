@@ -222,3 +222,8 @@ As comissões, o imposto de selo, o IRPC e os juros cobrados pelo banco não tê
 - No relatório CSV/Excel, estes movimentos têm o estado «Encargo bancário (não conciliável)» e a coluna «Encargo» com o grupo e o tipo.
 
 Nos 3 656 movimentos gravados das 7 contas, 1 480 dos que ficavam sem correspondência passam a encargos agrupados (−10,7 milhões MT; a maior parte são juros de crédito).
+
+
+## Fechos TPA / VD
+
+O separador apresenta candidatos de créditos com «Fecho», excluindo comissões, agrupados por conta e terminal. A soma de uma sequência de fechos deve corresponder exactamente ao total de uma VD/VDS importada em tbl_Faturas; a data final deve estar dentro da tolerância da VD. O utilizador confirma a empresa, terminal e período. Não há conciliação automática destes grupos nesta versão. Cada movimento fica ligado à mesma VD com apenas a sua parcela, sem duplicação do total. Desfazer um movimento de uma VD desfaz o grupo completo. Instale a versão correspondente do Office Script TesourariaBaseMae antes de gravar. Valide com os extractos reais antes de publicar.
