@@ -895,6 +895,41 @@
     return [...mapa.values()].sort((a, b) => ordem.indexOf(a.grupo) - ordem.indexOf(b.grupo) || a.categoria.localeCompare(b.categoria) || a.conta.localeCompare(b.conta));
   }
 
+  // Fechos são créditos de vendas, nunca comissões. Agrupamentos consecutivos dentro do período seleccionado.
+  function fechoTPA(m) {
+    const t = chaveTexto(m?.descricao).replace(/\s+/g, " ");
+    return Number(m?.valor) > 0 && /\bfecho\b/.test(t) && !encargoBancario(m) && !/\b(devolucao|estorno|regularizacao)\b/.test(t);
+  }
+  function terminalFecho(m) {
+    return chaveTexto(m?.descricao).match(/(?:loc\.?|terminal|tpa)\s*[:#.-]?\s*(\d{4,})\b/)?.[1] || "";
+  }
+  function candidatosFechos(movimentos, vds, {toleranciaDias = 5} = {}) {
+    const grupos = new Map(), out = [];
+    for (const m of movimentos.filter(fechoTPA)) {
+      const k = [m.idContaCad || m.idConta || m.contaTexto || m.conta || "", terminalFecho(m)].join("|");
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(m);
+    }
+    for (const ms of grupos.values()) {
+      ms.sort((a,b) => a.data.localeCompare(b.data) || String(a.id).localeCompare(String(b.id)));
+      for (const vd of vds) {
+        const alvo = centimos(vd.valor);
+        if (!vd.data || alvo <= 0) continue;
+        let inicio = 0, soma = 0;
+        for (let fim = 0; fim < ms.length; fim++) {
+          soma += centimos(ms[fim].valor);
+          while (soma > alvo && inicio <= fim) soma -= centimos(ms[inicio++].valor);
+          if (soma !== alvo || inicio > fim || Math.abs(diasEntre(ms[fim].data, vd.data)) > toleranciaDias) continue;
+          const itens = ms.slice(inicio, fim + 1);
+          out.push({mov: itens[0].id, movs: itens.map(m => m.id), pags: [vd.id], pontos: 75,
+            motivos: ["soma exacta dos fechos TPA", "confirmar período, empresa e terminal"], tipo: "Fechos/VD", estado: "sugerido",
+            terminal: terminalFecho(itens[0])});
+        }
+      }
+    }
+    return out;
+  }
+
   function resumo(movimentos, pagamentos, resultado) {
     const porId = new Map(movimentos.map((m) => [m.id, m]));
     const confirmados = resultado.pares.filter((p) => p.estado === "automatico" || p.estado === "confirmado");
@@ -903,22 +938,22 @@
     const pagPorId = new Map(pagamentos.map((p) => [p.id, p]));
     return {
       movimentos: movimentos.length, debitos: debitos.length, creditos: movimentos.length - debitos.length,
-      conciliados: confirmados.length, sugeridos: resultado.pares.filter((p) => p.estado === "sugerido").length,
-      valorConciliado: somaMov(confirmados.map((p) => p.mov)),
+      conciliados: confirmados.reduce((n,p) => n + (p.movs || [p.mov]).length, 0), sugeridos: resultado.pares.filter((p) => p.estado === "sugerido").length,
+      valorConciliado: somaMov(confirmados.flatMap((p) => p.movs || [p.mov])),
       valorDebitos: debitos.reduce((s, m) => s - m.valor, 0),
       bancoSemPar: resultado.bancoSemPar.length, valorBancoSemPar: somaMov(resultado.bancoSemPar),
       tesourariaSemPar: resultado.tesourariaSemPar.length,
       valorTesourariaSemPar: resultado.tesourariaSemPar.reduce((s, id) => s + (pagPorId.get(id)?.valor || 0), 0),
       // Encargos bancários não entram na percentagem: não há documento para conciliar
       encargos: (resultado.encargos || []).length, valorEncargos: (resultado.encargos || []).reduce((s, id) => s + (porId.get(id)?.valor || 0), 0),
-      percentagem: movimentos.length - (resultado.encargos || []).length ? Math.round(100 * confirmados.length / (movimentos.length - (resultado.encargos || []).length)) : 0,
+      percentagem: movimentos.length - (resultado.encargos || []).length ? Math.round(100 * confirmados.reduce((n,p) => n + (p.movs || [p.mov]).length, 0) / (movimentos.length - (resultado.encargos || []).length)) : 0,
     };
   }
 
   // Relatório em linhas (para CSV/Excel): um registo por movimento do banco e por pagamento sem par.
   function relatorio(movimentos, pagamentos, resultado) {
     const porMov = new Map(), porPag = new Map(pagamentos.map((p) => [p.id, p]));
-    for (const p of resultado.pares) porMov.set(p.mov, p);
+    for (const p of resultado.pares) for (const id of p.movs || [p.mov]) porMov.set(id, p);
     const encargos = new Set(resultado.encargos || []);
     // Conciliação de várias contas de uma vez: cada linha leva a conta (só quando os movimentos a trazem).
     const comConta = movimentos.some((m) => m.contaTexto);
@@ -934,7 +969,7 @@
         "Tipo": par?.tipo || "", "Pontuação": par?.pontos ?? "", "Motivos": par ? par.motivos.join("; ") : "",
         "Requisição": pags.map((p) => p.requisicao).join(" + "), "Nº Despacho": pags.map((p) => p.despacho).join(" + "),
         "Ref. Pagamento": pags.map((p) => p.referencia).join(" + "), "Fornecedor": pags.map((p) => p.fornecedor).join(" + "),
-        "Data de Saída": pags.map((p) => p.data).join(" + "), "Valor Tesouraria": pags.length ? pags.reduce((s, p) => s + p.valor, 0) : "",
+        "Data de Saída": pags.map((p) => p.data).join(" + "), "Valor Tesouraria": par?.movs ? Math.abs(m.valor) : pags.length ? pags.reduce((s, p) => s + p.valor, 0) : "",
       };
     });
     for (const id of resultado.tesourariaSemPar) {
@@ -965,5 +1000,5 @@
     textoParaMovimentos, validar, pontuar, conciliar, pagamentosParaConciliar, resumo, relatorio, csv, formatar, CAMPOS,
     idsMovimentos, nomePadronizado, contaDoFicheiro, mesmaConta, movimentosParaBase, movimentosDaBase, pagamentosDaTabela,
     codigoRecibo, reciboDasColunas, chaveRecibo, familiaRecibo, reciboNoTexto, numeroDaConta, contasComMesmoNumero,
-    encargoBancario, agruparEncargos});
+    encargoBancario, agruparEncargos, fechoTPA, terminalFecho, candidatosFechos});
 });
