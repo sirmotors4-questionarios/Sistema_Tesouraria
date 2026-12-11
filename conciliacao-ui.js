@@ -484,7 +484,11 @@
       body = res.pares.filter((p) => p.estado !== "sugerido").map((p) => linhaPar(p, '<button type="button" class="text-btn" data-res="desfazer">Desfazer</button>')).join("");
     } else if (estado.tab === "sugeridos") {
       head = colPar;
-      body = res.pares.filter((p) => p.estado === "sugerido").map((p) => linhaPar(p, '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')).join("");
+      // Pelo nº do cheque com valor diferente: só para rever (a gravação exige a soma igual ao débito). Rejeitar liberta o
+      // débito e os pagamentos para «Associar…» com as despesas certas, depois de corrigir o valor ou a referência.
+      body = res.pares.filter((p) => p.estado === "sugerido").map((p) => linhaPar(p, p.diferenca
+        ? '<span class="conc-chip amb" title="O nº do cheque é igual mas o valor não: corrija o valor ou a referência na Tesouraria">Valor diferente</span><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>'
+        : '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')).join("");
     } else if (estado.tab === "banco") {
       const temRecibos = estado.pagamentos.some((p) => p.tipo === "recibo");
       head = '<tr><th>Data</th><th>Descritivo</th><th>Referência</th><th class="num">Débito</th><th class="num">Crédito</th><th></th></tr>';
@@ -508,7 +512,7 @@
     const b = e.target.closest("[data-res]"); if (!b || !estado.resultado) return;
     const mov = b.closest("tr").dataset.mov, res = estado.resultado;
     const par = res.pares.find((p) => p.mov === mov);
-    if (b.dataset.res === "confirmar" && par) {
+    if (b.dataset.res === "confirmar" && par && !par.diferenca) {
       par.estado = "confirmado"; estado.confirmados.push(par);
     } else if ((b.dataset.res === "rejeitar" || b.dataset.res === "desfazer") && par) {
       res.pares = res.pares.filter((p) => p !== par);
@@ -582,7 +586,7 @@
     if (!escrita()) { progresso("Para gravar, ligue a base de dados e indique o endpoint de escrita do Power Automate (V9).", "conc-erro"); return; }
     const M = porMov(), P = porPag(), naBase = idsBase(), conta = contaSeleccionada();
     const ligacoes = [], semId = [], foraBase = [];
-    for (const p of estado.resultado.pares.filter((x) => x.estado !== "sugerido")) {
+    for (const p of estado.resultado.pares.filter((x) => x.estado !== "sugerido" && !x.diferenca)) {
       const m = M.get(p.mov), ps = p.pags.map((id) => P.get(id));
       if (!m || !m.idBase || (consultaTemBase() || sessao.movimentos.length ? !naBase.has(m.idBase) : false)) { foraBase.push(p); continue; }
       if (ps.some((x) => !x || !(x.tipo === "recibo" ? x.idRecibo : x.idDocumento))) { semId.push(p); continue; }

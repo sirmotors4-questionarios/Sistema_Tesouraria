@@ -267,3 +267,32 @@ test("conta: a designação liga ao nº; com o nº repetido no cadastro, a desig
   assert.equal(C.numeroDaConta({Designacao_Conta: "BCI - Tesouraria"}, regs).origem, "despachos", "sem nº na consulta usa os despachos");
   assert.equal(C.numeroDaConta({Designacao_Conta: "BCI - Tesouraria"}, regs).numero, "1000000007");
 });
+
+test("nº do cheque no descritivo: «Ch.Comp.» é cheque e códigos do banco (B0000000X0XXXXXX) não são nº de cheque", () => {
+  const pag = {id: "p", valor: 75000, data: "2026-04-10", cheque: "33330003", referencia: "33330003"};
+  const comp = C.pontuar({data: "2026-04-10", descricao: "Ch.Comp.88881234", referencia: "88881234", valor: -75000}, pag, 5);
+  assert.ok(comp.motivos.some((m) => /nº do cheque diferente/.test(m)), "outro nº num Ch.Comp. é assinalado");
+  const vista = C.pontuar({data: "2026-05-18", descricao: "VISTA cheque em compensacao SIR", referencia: "B0000000X0XXXXXX", valor: -9876.54},
+    {id: "q", valor: 9876.54, data: "2026-05-14", cheque: "7002"}, 5);
+  assert.ok(!vista.motivos.some((m) => /diferente/.test(m)), "sem nº no descritivo, não há cheque diferente");
+});
+
+test("associação pelo nº do cheque: data fora da janela e valor diferente ficam como sugestão a rever", () => {
+  const mov = [
+    {id: "m1", data: "2026-02-06", descricao: "Chq.Caixa 11110001", referencia: "11110001", valor: -12345.67},   // 85 dias antes
+    {id: "m2", data: "2026-04-09", descricao: "Chq.Caixa 22220002", referencia: "22220002", valor: -50000},     // valor diferente
+    {id: "m3", data: "2026-05-22", descricao: "Levantamento de ME com Cheque SR X 7001", referencia: "TT00000AB", valor: -30000}]; // arredondamento
+  const pags = [
+    {id: "a", valor: 12345.67, data: "2026-05-02", cheque: "11110001"},
+    {id: "b", valor: 45250, data: "2026-04-09", cheque: "22220002"},
+    {id: "c1", valor: 15000, data: "2026-05-22", cheque: "7001"}, {id: "c2", valor: 12000, data: "2026-05-22", cheque: "7001"}, {id: "c3", valor: 2999.39, data: "2026-05-22", cheque: "7001"}];
+  const r = C.conciliar(mov, pags, {toleranciaDias: 5});
+  const por = Object.fromEntries(r.pares.map((p) => [p.mov, p]));
+  assert.equal(por.m1.estado, "sugerido"); assert.equal(por.m1.diferenca, 0);
+  assert.ok(por.m1.motivos.some((m) => /85 dia\(s\) antes/.test(m)));
+  assert.equal(por.m2.diferenca, 4750); assert.ok(por.m2.motivos.some((m) => /outras despesas/.test(m)));
+  assert.deepEqual(por.m3.pags.sort(), ["c1", "c2", "c3"]); assert.equal(por.m3.diferenca, 0.61);
+  assert.ok(por.m3.motivos.some((m) => /arredondamento/.test(m)));
+  assert.ok(r.pares.every((p) => p.estado === "sugerido"), "nunca automático");
+  assert.deepEqual(r.tesourariaSemPar, []);
+});
