@@ -446,6 +446,7 @@
     }
   }
   function executarCalculo() {
+    limparRH();
     const conta = contaSeleccionada(), tol = Math.max(0, Math.min(30, Number($("conc-tol").value) || 0));
     const de = $("conc-de").value, ate = $("conc-ate").value, usaTabela = T("tblPagamentos").length > 0;
     if (de && ate && de > ate) throw new Error("A data inicial não pode ser posterior à final.");
@@ -546,7 +547,44 @@
   // Com todas as contas, cada linha diz de que conta é o movimento.
   const contaNaLinha = (m) => (estado.todasContas && m ? '<br><span class="note">' + esc(m.contaTexto || "") + "</span>" : "");
   const porPag = () => new Map(estado.pagamentos.map((p) => [p.id, p]));
+
+  // RH: sugestões independentes, sem gravação até existir validação na base mãe.
+  const rhApi=window.TES_SALARIOS_API, rhCore=window.TES_SALARIOS_CORE;
+  let rhResultado=null, rhVersao=0;
+  function limparRH(){rhVersao++;rhResultado=null;$("rh-salary-status").textContent="";if(estado.tab==="salarios")desenharResultado();}
+  $("rh-salary-connect").addEventListener("click",()=>{try{rhApi.configurar($("rh-salary-url").value,$("rh-salary-token").value);$("rh-salary-token").value="";limparRH();$("rh-salary-state").textContent="Configurado nesta sessão; sincronize um período para validar a ligação.";}catch(e){$("rh-salary-state").textContent=e.message;}});
+  function desligarRH(){rhApi.limpar();$("rh-salary-url").value="";$("rh-salary-token").value="";$("rh-salary-state").textContent="RH desligado.";limparRH();}
+  $("rh-salary-disconnect").addEventListener("click",desligarRH);
+  $("disconnect-db").addEventListener("click",desligarRH);
+  for(const id of ["rh-salary-company","rh-salary-year","rh-salary-month","conc-de","conc-ate","conc-conta"])$(id).addEventListener("change",limparRH);
+  async function sincronizarRH(forcar){
+    const v=++rhVersao;rhResultado=null;
+    const status=$("rh-salary-status"), buttons=[$("rh-salary-sync"),$("rh-salary-refresh")];
+    buttons.forEach(b=>b.disabled=true);
+    try{
+      if(!ctx().ligado()||!estado.resultado||estado.desactualizado)throw Error("Ligue a Tesouraria e execute primeiro a conciliação bancária.");
+      const empresa=$("rh-salary-company").value.trim(),ano=Number($("rh-salary-year").value),mes=Number($("rh-salary-month").value);
+      status.textContent="A consultar salários e comparar movimentos…";
+      const data=await rhApi.consultar({empresa,ano,mes},forcar);
+      if(v!==rhVersao)return;
+      const norm=x=>String(x??"").trim().toLowerCase();
+      const conta=contaSeleccionada(), cadastro=contasActivas().find(c=>String(c.ID_Conta)===String(conta.id));
+      const livres=new Set(estado.resultado.bancoSemPar);
+      const movs=estado.movimentos.filter(m=>{
+        if(!livres.has(m.id)||m.valor>=0)return false;
+        const c=estado.todasContas?contasActivas().find(c=>String(c.ID_Conta)===String(m.idContaCad)):cadastro;
+        return !!c&&norm(c.Empresa||c.Nome_Empresa)===norm(empresa);
+      });
+      rhResultado=rhCore.sugerir(data.salarios,movs);
+      status.textContent=data.salarios.length+" salários · "+movs.length+" débitos elegíveis da empresa · RH actualizado às "+data.actualizado.toLocaleTimeString()+" · Sugestões apenas; não gravadas."+(!movs.length?" Confirme a empresa no cadastro das contas e os movimentos sem correspondência.":"");
+      $("rh-salary-state").textContent="Consulta validada às "+data.actualizado.toLocaleTimeString();
+      estado.tab="salarios";desenharResultado();
+    }catch(e){if(v===rhVersao){status.textContent=e.message;desenharResultado();}}finally{buttons.forEach(b=>b.disabled=false);}
+  }
+  $("rh-salary-sync").addEventListener("click",()=>sincronizarRH(false));
+  $("rh-salary-refresh").addEventListener("click",()=>sincronizarRH(true));
   function desenharResultado() {
+    $("rh-salary-panel").hidden = estado.tab !== "salarios";
     const res = estado.resultado;
     if (!res) { $("conc-resumo").innerHTML = ""; $("conc-res-head").innerHTML = ""; $("conc-res-body").innerHTML = '<tr><td class="empty">Clique em «Conciliar» para comparar o extracto com as saídas da Tesouraria.</td></tr>'; return; }
     const gravados = new Set(estado.gravados), disponiveis = estado.movimentos.filter((m) => (!estado.idsPeriodo || estado.idsPeriodo.has(m.id)) && !gravados.has(m.id));
@@ -562,7 +600,7 @@
       (estado.desactualizado ? '<p class="conc-aviso">Os movimentos ou a conta mudaram. Clique em «Conciliar novamente».</p>' : "");
     document.querySelectorAll("[data-conc-tab]").forEach((b) => {
       b.classList.toggle("active", b.dataset.concTab === estado.tab);
-      const n = {conciliados: s.conciliados, sugeridos: s.sugeridos, banco: s.bancoSemPar, encargos: s.encargos, tesouraria: s.tesourariaSemPar, gravados: estado.gravados.length, fechos: s.fechos}[b.dataset.concTab];
+      const n = {conciliados: s.conciliados, sugeridos: s.sugeridos, banco: s.bancoSemPar, encargos: s.encargos, tesouraria: s.tesourariaSemPar, gravados: estado.gravados.length, fechos: s.fechos, salarios: rhResultado?.grupos.length || 0}[b.dataset.concTab];
       b.dataset.n = n;
     });
     const M = porMov(), P = porPag();
@@ -587,6 +625,10 @@
       body = res.pares.filter((p) => p.estado === "sugerido").map((p) => linhaPar(p, p.diferenca
         ? '<span class="conc-chip amb" title="O nº do cheque é igual mas o valor não: corrija o valor ou a referência na Tesouraria">Valor diferente</span><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>'
         : '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')).join("");
+    } else if (estado.tab === "salarios") {
+      head='<tr><th>Modalidade / estado</th><th>Colaboradores</th><th>Movimentos</th><th>Valor (MT)</th></tr>';
+      body=(rhResultado?.grupos||[]).map(g=>'<tr><td>'+esc(g.tipo)+' — por rever</td><td>'+g.salarios.map(x=>esc(x.codigo+" · "+x.nome)).join("<br>")+'</td><td>'+g.movimentos.map(m=>esc(dataPt(m.data)+" · "+m.descricao+" · "+mt(-m.valor))).join("<br>")+'</td><td>'+esc(mt(g.valor))+'</td></tr>').join("");
+      body+=(rhResultado?.pendentes||[]).map(x=>'<tr><td>Por justificar</td><td>'+esc(x.codigo+" · "+x.nome)+'</td><td>—</td><td>'+esc(mt(x.salario_liquido))+'</td></tr>').join("");
     } else if (estado.tab === "fechos") {
       head = '<tr><th>Conta / terminal</th><th>Período e movimentos</th><th>Valor bruto</th><th>VD / empresa</th><th>Diferença</th><th>Acção</th></tr>';
       const livres = new Set(res.fechos || []), docs = new Set(res.tesourariaSemPar);
