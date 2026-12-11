@@ -221,3 +221,49 @@ test("estorno: débito negativo conta como entrada; Num_Operacao não é o descr
   assert.deepEqual(r.movimentos.map((x) => x.valor), [-34210, 34210]);
   assert.equal(r.movimentos[1].descricao, "REVERSAL: LEV CHQ 3605");
 });
+
+test("código do recibo: Tesouraria «RC-Nº/Ano» e PRIMAVERA «RE Ano/Nº» dão o mesmo Tipo · Ano · Nº", () => {
+  const ok = (v, tipo, ano, numero) => assert.deepEqual([C.codigoRecibo(v)?.tipo, C.codigoRecibo(v)?.ano, C.codigoRecibo(v)?.numero], [tipo, ano, numero], v);
+  ok("RC-6/2026", "RC", 2026, 6); ok("RC 6/2026", "RC", 2026, 6); ok("RC/6/2026", "RC", 2026, 6); ok("RC-2026/6", "RC", 2026, 6);
+  ok("RC-6/26", "RC", 2026, 6); ok("RE 2026/47", "RE", 2026, 47); ok("RE 2026/2025", "RE", 2026, 2025); ok("RC-2025/2026", "RC", 2026, 2025);
+  assert.equal(C.codigoRecibo("abc"), null);
+  assert.equal(C.chaveRecibo("SIR", C.codigoRecibo("RC-47/2026")), C.chaveRecibo("SIR", C.codigoRecibo("RE 2026/47")));
+  assert.notEqual(C.chaveRecibo("Metrobus", C.codigoRecibo("RC-6/2026")), C.chaveRecibo("SIR", C.codigoRecibo("RE 2026/6")), "a numeração recomeça em cada empresa");
+});
+
+test("colunas Tipo Doc Recibo / Ano Recibo / Nr Recibo têm prioridade e o texto diferente fica assinalado", () => {
+  assert.deepEqual(C.reciboDasColunas("RC", 2026, 6, "RC-6/2026"), {tipo: "RC", ano: 2026, numero: 6, codigo: "RC-6/2026"});
+  assert.match(C.reciboDasColunas("RC", "2026", "6", "RC-7/2026").aviso, /diferente das colunas/);
+  assert.equal(C.reciboDasColunas("", "", "", "RC-9/2026").numero, 9, "sem colunas usa o texto");
+});
+
+test("recibo no descritivo do banco: com o ano conta mais, e telefones ou NIB não são recibos", () => {
+  const r = C.codigoRecibo("RC-147/2026");
+  assert.deepEqual(C.reciboNoTexto("Pagamento RC 147/2026 cliente X", r), {forte: true});
+  assert.deepEqual(C.reciboNoTexto("RC147/2026", r), {forte: true});
+  assert.deepEqual(C.reciboNoTexto("RE 2026/147", r), {forte: true});
+  assert.deepEqual(C.reciboNoTexto("Recibo nº 147", r), {forte: false});
+  for (const t of ["P24-Transf.Rec. 0849906106", "Transf.Rec.NIB 000800003202833410180", "RC 14/2026", "REFERENCIA 147/2026"]) assert.equal(C.reciboNoTexto(t, r), null, t);
+  const mov = {data: "2026-03-11", descricao: "TRF RC-147/2026", referencia: "", valor: 1500};
+  const p = C.pontuar(mov, {valor: 1500, data: "2026-03-11", recibo: r, requisicao: "RC-147/2026", fornecedor: ""}, 5);
+  assert.ok(p.motivos.some((m) => /recibo RC-147\/2026 no descritivo/.test(m)));
+  assert.equal(p.pontos, 100);
+});
+
+test("conta: a designação liga ao nº; com o nº repetido no cadastro, a designação decide", () => {
+  const regs = [
+    {id: "1", estado: "Pago", valor: 100, dataSaida: "2026-11-03", banco: "BCI - Tesouraria", conta: "1000000007"},
+    {id: "2", estado: "Pago", valor: 100, dataSaida: "2026-11-03", banco: "BCI - Tesouraria", conta: ""},
+    {id: "3", estado: "Pago", valor: 100, dataSaida: "2026-11-03", banco: "BCI - Vendas", conta: "1000000005"},
+    {id: "4", estado: "Pago", valor: 100, dataSaida: "2026-11-03", banco: "ABSA - SIR Atrelados", conta: "9000000001"},
+    {id: "5", estado: "Pago", valor: 100, dataSaida: "2026-11-03", banco: "Moza Banco - Financiamento", conta: "9000000001"}];
+  const ids = (o) => C.pagamentosParaConciliar(regs, {de: "2026-11-01", ate: "2026-11-30", ...o}).map((p) => p.id);
+  assert.deepEqual(ids({conta: "1000000007", designacao: "BCI - Tesouraria", banco: "BCI"}), ["1", "2"], "o despacho sem nº entra pela designação");
+  assert.deepEqual(ids({conta: "9000000001", designacao: "Moza Banco - Financiamento", contaPartilhada: true}), ["5"]);
+  assert.deepEqual(ids({conta: "9000000001", designacao: "Moza Banco - Financiamento"}), ["4", "5"], "sem aviso de nº repetido, o nº continua a bastar");
+  const contas = [{ID_Conta: "A", Designacao_Conta: "ABSA - SIR Atrelados", Numero_Conta: "9000000001"}, {ID_Conta: "M", Designacao_Conta: "Moza Banco - Financiamento", Numero_Conta: "9000000001"}];
+  assert.deepEqual(C.contasComMesmoNumero(contas, contas[1], "9000000001").map((c) => c.ID_Conta), ["A"]);
+  assert.deepEqual(C.numeroDaConta({Designacao_Conta: "BCI - Tesouraria", Numero_Conta: "1000000007"}, regs), {numero: "1000000007", origem: "cadastro"});
+  assert.equal(C.numeroDaConta({Designacao_Conta: "BCI - Tesouraria"}, regs).origem, "despachos", "sem nº na consulta usa os despachos");
+  assert.equal(C.numeroDaConta({Designacao_Conta: "BCI - Tesouraria"}, regs).numero, "1000000007");
+});

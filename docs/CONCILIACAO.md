@@ -140,3 +140,38 @@ Resultado com os extractos reais das contas BCI e ABSA e a base de despachos (25
     | Agora | **113, todos com data, valor e sinal certos** |
 
 - **Melhor prática:** sempre que o banco permitir, exportar em Excel/CSV. Se for PDF, imprimir em **paisagem** ou com **«Ajustar à página»**, para nenhuma coluna ficar cortada.
+
+## Conta bancária: designação ligada ao nº
+
+A conta escolhe-se pela **designação** do cadastro (`tblContas.Designacao_Conta`, ex. «BCI - Tesouraria») e o **nº fica ligado a ela**:
+
+- A lista mostra a designação e o nº (`BCI - Tesouraria · Nº … · MZN`). Já não repete o banco quando a designação o tem.
+- Com uma conta escolhida, o campo «Nº da conta» é preenchido e fica **só de leitura**. Só com «Todas as contas» se pode escrever um nº para filtrar.
+- O nº vem de `tblContas.Numero_Conta`. Se a consulta não o trouxer, usa o nº mais frequente nos despachos com a mesma designação («Nome do Banco» → «Nr de Conta»), e o ecrã avisa.
+- Um pagamento é da conta pelo `ID_Conta`, **pela mesma designação** ou pelo mesmo nº.
+- **Nº repetido no cadastro** (hoje: «ABSA - SIR Atrelados» e «Moza Banco - Financiamento» têm o mesmo nº): o ecrã avisa e os pagamentos passam a ser ligados pela designação, para não misturar as duas contas. Corrija o nº em `tblContas`.
+
+## Recibos: Tipo · Ano · Nº
+
+Na `tbl_recebimentos` (folha RECEBIMENTOS) o recibo está em **«Recibo»** (`RC-6/2026`) e separado em **«Tipo Doc Recibo»** (`RC`), **«Ano Recibo»** (`2026`) e **«Nr Recibo»** (`6`). A conciliação dos créditos usa estas colunas:
+
+| Regra | Porquê |
+|---|---|
+| As colunas separadas têm prioridade; o texto «Recibo» só é usado quando faltam. Se disserem coisas diferentes, o ecrã lista o recibo a corrigir. | O texto pode ter erros de digitação («NC- 4/2026»). |
+| `RC-6/2026` (Tesouraria: nº antes do ano) e `RE 2026/6` (PRIMAVERA: ano antes do nº) são lidos para o mesmo Tipo · Ano · Nº. RC e RE são o mesmo documento. | Antes, `RC-6/2026` seria lido ao contrário (série 6, nº 2026). |
+| A chave do recibo leva sempre a **Empresa**: Empresa · RC/RE · Ano · Nº. | A numeração recomeça em cada empresa: o RC-6/2026 da Metrobus não é o RE 2026/6 da SIR. |
+| As linhas do mesmo recibo, com a mesma data de recebimento e a mesma conta, são **somadas** num só crédito. Com datas ou contas diferentes ficam em partes separadas. | Um recibo liquida várias facturas e ocupa uma linha por factura. |
+| Entram só os recibos (RC/RE) com «Data de Recebimento», da conta escolhida (`ID_Conta` ou «Conta») e no período. Ficam de fora as notas de crédito (NC), as canceladas e o numerário entregue em mão. «Dinheiro - Depósito» entra. | Só o dinheiro que passou pelo banco pode estar no extracto. |
+| **Tesouraria e PRIMAVERA juntos, sem duplicar:** com o mesmo valor nas duas, conta o registo da Tesouraria (data de recebimento e conta). Com valores diferentes, entram os dois, com a nota «verificar». Ligado num lado, sai dos dois. | O mesmo recibo nunca é ligado a dois créditos. |
+| O recibo no descritivo do banco («RC 147/2026», «RE 2026/147», «Recibo nº 147») soma pontos. Os telefones e NIB das transferências («Transf.Rec. 0849906106») não contam. | Reforça a sugestão quando o banco mostra o recibo. |
+
+A `tbl_recebimentos` e a `tblContas` chegam ao site pelo `base.consultar` do TES_BASE_MAE, que as lê do livro sem as alterar. **Actualize o Office Script `TesourariaBaseMae` no Excel com a versão deste repositório.** Sem a `tbl_recebimentos`, a conciliação usa só os recibos do PRIMAVERA e o ecrã indica-o.
+
+Medido com a base de 11/12/2026, nos créditos já importados das contas BCI, ABSA e Vista Bank:
+
+| | Antes | Agora |
+|---|---|---|
+| Créditos ligados automaticamente a recibos | 9 | **30** |
+| Pares 1:1 crédito ↔ recibo (automáticos + sugestões) | 44 | **62** |
+
+Os recibos do PRIMAVERA já não entram em todas as contas: os que têm `Conta_Bancaria` só entram na sua conta.

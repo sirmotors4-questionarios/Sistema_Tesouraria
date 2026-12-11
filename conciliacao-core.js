@@ -569,6 +569,60 @@
     return {tipo: /cheq|chq/.test(chaveTexto(mov.descricao + " " + mov.referencia)) && ch.size ? "diferente" : "", banco: [...ch][0]};
   }
 
+  // ---------- Código do recibo (Tipo · Ano · Nº) ----------
+  // Tesouraria (tbl_recebimentos): «RC-6/2026» = Nº antes do Ano, com as colunas Tipo Doc Recibo / Ano Recibo / Nr Recibo.
+  // PRIMAVERA (tbl_Recibos): «RE 2026/6» = Série (ano) antes do Nº. RC e RE são o mesmo documento (recibo).
+  // A numeração recomeça em cada empresa: a chave leva sempre a Empresa.
+  const anoValido = (n) => Number.isInteger(n) && n >= 2000 && n <= 2099;
+  const FAMILIA_RECIBO = {RC: "REC", RE: "REC", REC: "REC", RECIBO: "REC"};
+  const familiaRecibo = (tipo) => FAMILIA_RECIBO[texto(tipo).toUpperCase()] || texto(tipo).toUpperCase();
+  const nomeRecibo = (tipo, ano, numero) => texto(tipo).toUpperCase() + "-" + numero + "/" + ano;
+  // Texto → {tipo, ano, numero, codigo}. Aceita «RC-6/2026», «RC 6/2026», «RC/6/2026», «RC-2026/6», «RE 2026/6», «RC-6/26».
+  function codigoRecibo(v) {
+    const t = texto(v).toUpperCase();
+    const m = t.match(/^([A-Z]{1,6})\s*[-./ ]?\s*(\d{1,6})\s*[-./ ]\s*(\d{1,6})$/);
+    if (!m) return null;
+    const a = Number(m[2]), b = Number(m[3]);
+    let ano, numero;
+    if (anoValido(a) && !anoValido(b)) [ano, numero] = [a, b];
+    else if (anoValido(b) && !anoValido(a)) [ano, numero] = [b, a];
+    else if (anoValido(a) && anoValido(b)) [ano, numero] = /^[A-Z]{1,6} \d{4}\s*\//.test(t) ? [a, b] : [b, a]; // «RE 2026/2025» = formato PRIMAVERA
+    else if (m[3].length === 2) [ano, numero] = [2000 + b, a]; // «RC-6/26»
+    else return null;
+    if (!numero) return null;
+    return {tipo: m[1], ano, numero, codigo: nomeRecibo(m[1], ano, numero)};
+  }
+  // Colunas separadas (Tipo Doc Recibo, Ano Recibo, Nr Recibo) têm prioridade; o texto «Recibo» é o recurso.
+  // aviso: as colunas e o texto não dizem o mesmo recibo.
+  function reciboDasColunas(tipo, ano, numero, textoRecibo) {
+    const nAno = Number(texto(ano)), nNum = Number(texto(numero)), tTipo = texto(tipo).toUpperCase();
+    const doTexto = codigoRecibo(textoRecibo);
+    if (tTipo && anoValido(nAno) && Number.isInteger(nNum) && nNum > 0) {
+      const r = {tipo: tTipo, ano: nAno, numero: nNum, codigo: nomeRecibo(tTipo, nAno, nNum)};
+      if (doTexto && (familiaRecibo(doTexto.tipo) !== familiaRecibo(tTipo) || doTexto.ano !== nAno || doTexto.numero !== nNum))
+        r.aviso = "Recibo «" + texto(textoRecibo) + "» diferente das colunas (" + r.codigo + ")";
+      return r;
+    }
+    return doTexto;
+  }
+  const chaveRecibo = (empresa, r) => (r ? [chaveTexto(empresa).toUpperCase(), familiaRecibo(r.tipo), r.ano, r.numero].join("|") : "");
+  // O recibo aparece no descritivo do banco? forte = com o ano; fraco = só o nº (3+ algarismos).
+  // Ignora telefones e NIB («Transf.Rec. 0849906106»): o nº do recibo tem no máximo 6 algarismos.
+  function reciboNoTexto(textoBanco, r) {
+    if (!r) return null;
+    const re = /\b(RECIBO|REC|RC|RE)(?![A-Z])\.?\s*(?:N[.º°O]*\s*)?[:#-]?\s*(\d{1,6})(?!\d)(?:\s*[-./]\s*(\d{2,4})(?!\d))?/gi;
+    let m, fraco = null;
+    while ((m = re.exec(texto(textoBanco)))) {
+      if (familiaRecibo(m[1]) !== familiaRecibo(r.tipo)) continue;
+      if (m[3]) {
+        const c = codigoRecibo(m[1] + "-" + m[2] + "/" + m[3]) || {};
+        const c2 = codigoRecibo(m[1] + " " + m[2] + "/" + m[3]) || {};
+        if ((c.ano === r.ano && c.numero === r.numero) || (c2.ano === r.ano && c2.numero === r.numero)) return {forte: true};
+      } else if (Number(m[2]) === r.numero && m[2].length >= 3) fraco = {forte: false};
+    }
+    return fraco;
+  }
+
   function pontuar(mov, pag, tolerancia) {
     if (centimos(Math.abs(mov.valor)) !== centimos(Math.abs(pag.valor))) return null;
     const ref = pag.data; // Data de Saída
@@ -593,12 +647,18 @@
     const descSemEspacos = desc.replace(/[^a-z0-9]/g, "");
     for (const [campo, nome, peso] of [["referencia", "referência do pagamento", 30], ["despacho", "nº de despacho", 25], ["requisicao", "nº de requisição", 20]]) {
       if (campo === "referencia" && pag.cheque) continue; // o nº do cheque já foi avaliado acima
+      if (campo === "requisicao" && pag.recibo) continue; // o código do recibo é avaliado abaixo, pelo Tipo · Ano · Nº
       const r = chaveTexto(pag[campo]).replace(/[^a-z0-9]/g, "");
       if (r.length >= 4 && descSemEspacos.includes(r)) { pontos += peso; motivos.push(nome + " no descritivo"); }
     }
     const fForn = fichas(pag.fornecedor);
     const comuns = fForn.filter((t) => desc.includes(t));
     if (comuns.length) { pontos += Math.min(15, comuns.length * 8); motivos.push("fornecedor no descritivo"); }
+    if (pag.recibo) {
+      const rr = reciboNoTexto(mov.descricao + " " + mov.referencia, pag.recibo);
+      if (rr) { pontos += rr.forte ? 30 : 15; motivos.push("recibo " + pag.recibo.codigo + " no descritivo" + (rr.forte ? "" : " (só o nº)")); }
+    }
+    if (pag.nota) motivos.push(pag.nota);
     return {pontos: Math.max(0, Math.min(100, pontos)), motivos, dias, cheque: ch.tipo};
   }
 
@@ -687,8 +747,27 @@
   }
 
   // Pagamentos da Tesouraria que entram na conciliação de uma conta e período.
-  function pagamentosParaConciliar(registos, {conta = "", idConta = "", banco = "", de = "", ate = "", toleranciaDias = 5} = {}) {
-    const kConta = chaveTexto(conta).replace(/[^a-z0-9]/g, ""), kBanco = chaveTexto(banco);
+  // A conta escolhida é a designação do cadastro (ex. «BCI - Tesouraria») ligada ao seu nº: um pagamento é da conta pelo
+  // ID_Conta, pela mesma designação («Nome do Banco» do despacho) ou pelo mesmo nº. Se o nº estiver repetido noutra conta
+  // do cadastro (contaPartilhada), o nº sozinho não chega: um despacho com outra designação fica de fora.
+  const soAlfa = (v) => chaveTexto(v).replace(/[^a-z0-9]/g, "");
+  // Nº da conta ligado à designação: o do cadastro (tblContas.Numero_Conta); se a consulta não o trouxer, o nº mais usado
+  // nos despachos com essa designação («Nome do Banco» → «Nr de Conta»). origem: "cadastro" | "despachos" | "".
+  function numeroDaConta(conta, registos = []) {
+    const doCadastro = texto(conta?.Numero_Conta ?? conta?.["Nº de Conta"] ?? conta?.Nr_Conta);
+    if (doCadastro) return {numero: doCadastro, origem: "cadastro"};
+    const k = soAlfa(conta?.Designacao_Conta), cont = new Map();
+    if (k) for (const r of registos) if (soAlfa(r.banco) === k && soDigitos(r.conta)) cont.set(texto(r.conta), (cont.get(texto(r.conta)) || 0) + 1);
+    const melhor = [...cont.entries()].sort((a, b) => b[1] - a[1])[0];
+    return melhor ? {numero: melhor[0], origem: "despachos", alternativas: cont.size - 1} : {numero: "", origem: ""};
+  }
+  // Outras contas do cadastro com o mesmo nº (erro de cadastro: o nº deixa de identificar a conta sozinho).
+  function contasComMesmoNumero(contas, conta, numero) {
+    const n = soDigitos(numero);
+    return n ? contas.filter((c) => String(c.ID_Conta) !== String(conta?.ID_Conta) && soDigitos(c.Numero_Conta ?? c["Nº de Conta"]) === n) : [];
+  }
+  function pagamentosParaConciliar(registos, {conta = "", idConta = "", banco = "", designacao = "", contaPartilhada = false, de = "", ate = "", toleranciaDias = 5} = {}) {
+    const kConta = soAlfa(conta), kBanco = chaveTexto(banco), kDesig = soAlfa(designacao);
     const margem = (iso, d) => (iso ? new Date(Date.parse(iso) + d * 86400000).toISOString().slice(0, 10) : "");
     const ini = margem(de, -toleranciaDias), fim = margem(ate, toleranciaDias), iniCheque = margem(de, -TOLERANCIA_CHEQUE);
     return registos.filter((r) => {
@@ -703,9 +782,14 @@
       if (fim && dt && dt > fim) return false;
       // Conta: pelo ID_Conta quando ambos o têm (despachos V9); senão pelo número (aceita número parcial no fim).
       if (idConta && r.idConta) return String(r.idConta).trim() === String(idConta).trim();
-      const rc = chaveTexto(r.conta).replace(/[^a-z0-9]/g, ""), rb = chaveTexto(r.banco);
-      if (kConta && rc && rc !== kConta && !rc.endsWith(kConta) && !kConta.endsWith(rc)) return false;
-      if (!kConta && kBanco && rb && rb !== kBanco) return false;
+      const rc = soAlfa(r.conta), rb = chaveTexto(r.banco), rd = soAlfa(r.banco);
+      if (kDesig && rd && rd === kDesig) return true; // mesma designação
+      if (kConta && rc) {
+        if (rc !== kConta && !rc.endsWith(kConta) && !kConta.endsWith(rc)) return false;
+        return !(contaPartilhada && rd); // nº igual; com nº repetido no cadastro, a designação diferente decide
+      }
+      if (kDesig && rd) return false; // sem nº no despacho e designação diferente
+      if (!kConta && !kDesig && kBanco && rb && rb !== kBanco && !rb.startsWith(kBanco + " ")) return false;
       return true;
     }).map((r) => ({id: String(r.id), idDocumento: String(r.idDocumento || ""), tipo: "despesa", valor: Number(r.valor), data: r.dataSaida || "", dataPrevista: r.dataDespacho || "",
       referencia: r.referencia || "", meio: r.meio || "", cheque: eCheque(r.meio) ? soDigitos(r.referencia) : "", despacho: r.despacho || "", requisicao: r.requisicao || "", fornecedor: r.fornecedor || "",
@@ -796,5 +880,6 @@
 
   return Object.freeze({numero, data, campoDoCabecalho, detectarCabecalho, matrizParaMovimentos, linhasPdfParaMatriz,
     textoParaMovimentos, validar, pontuar, conciliar, pagamentosParaConciliar, resumo, relatorio, csv, formatar, CAMPOS,
-    idsMovimentos, nomePadronizado, contaDoFicheiro, mesmaConta, movimentosParaBase, movimentosDaBase, pagamentosDaTabela});
+    idsMovimentos, nomePadronizado, contaDoFicheiro, mesmaConta, movimentosParaBase, movimentosDaBase, pagamentosDaTabela,
+    codigoRecibo, reciboDasColunas, chaveRecibo, familiaRecibo, reciboNoTexto, numeroDaConta, contasComMesmoNumero});
 });

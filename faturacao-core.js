@@ -519,18 +519,122 @@
     return [...mapa.values()].map((c) => ({...c, saldoLiquido: arred(c.emAberto - c.creditos)})).sort((a, b) => b.emAberto - a.emAberto);
   }
 
-  // Recibos como contrapartidas para os créditos do extracto (motor de conciliação bancária).
-  function recibosParaBanco(recibos, {de = "", ate = "", toleranciaDias = 5, ligados = []} = {}) {
-    const usados = new Set(ligados.map(texto));
-    const margem = (iso, d) => (iso ? new Date(Date.parse(iso) + d * 86400000).toISOString().slice(0, 10) : "");
-    const ini = margem(de, -toleranciaDias), fim = margem(ate, toleranciaDias);
-    return recibos.map((r) => normalizarBase(r, "recibos")).filter((r) => r.Estado !== "Anulado" && r.Estado !== "Estornado" && r.Valor > 0 && !usados.has(texto(r.ID_Recibo)) &&
+  // ---------- Recibos como contrapartidas dos créditos do extracto (conciliação bancária) ----------
+  const margemData = (iso, d) => (iso ? new Date(Date.parse(iso) + d * 86400000).toISOString().slice(0, 10) : "");
+  const soAlfa = (v) => chave(v).replace(/[^a-z0-9]/g, "");
+  // Dinheiro entregue em mão não passa pelo banco; «Dinheiro - Depósito» passa (foi depositado).
+  const soNumerario = (v) => /numerario|dinheiro|cash/.test(chave(v)) && !/deposit/.test(chave(v));
+  // A conta do recibo é a escolhida? Sem conta no recibo: entra (não se sabe). conta: {idConta, designacao, numero}
+  function daConta(conta, idConta, designacao) {
+    if (!conta || (!conta.idConta && !conta.designacao && !conta.numero)) return true;
+    if (conta.idConta && texto(idConta)) return texto(idConta) === texto(conta.idConta);
+    if (conta.designacao && texto(designacao)) return soAlfa(designacao) === soAlfa(conta.designacao);
+    return true;
+  }
+  // Ligações já gravadas: o ID exacto, e o recibo inteiro (chave Empresa|REC|Ano|Nº) quando o ID ligado não é de uma parte.
+  function jaLigados(ligados) {
+    const ids = new Set(), chaves = new Set();
+    for (const l of ligados.map(texto).filter(Boolean)) {
+      ids.add(l);
+      if (l.includes("#")) continue;
+      const [emp, tipo, ano, num] = l.split("|");
+      const r = C.reciboDasColunas(tipo, ano, num, "");
+      if (r) chaves.add(C.chaveRecibo(emp, r));
+    }
+    return {ids, chaves};
+  }
+
+  // PRIMAVERA (tbl_Recibos): «RE 2026/47», ID_Recibo «SIR|RE|2026|47».
+  // tesouraria (opcional): Map chave → valor total do mesmo recibo na Tesouraria. Valor igual: o recibo já entra pela
+  // Tesouraria e fica de fora aqui; valor diferente: entra também, com uma nota para verificar.
+  function recibosParaBanco(recibos, {de = "", ate = "", toleranciaDias = 5, ligados = [], conta = null, tesouraria = null} = {}) {
+    const usados = jaLigados(ligados);
+    const ini = margemData(de, -toleranciaDias), fim = margemData(ate, toleranciaDias);
+    return recibos.map((r) => normalizarBase(r, "recibos")).filter((r) => r.Estado !== "Anulado" && r.Estado !== "Estornado" && r.Valor > 0 && !usados.ids.has(texto(r.ID_Recibo)) &&
       !infoTipo(r.Tipo_Documento)?.saida &&
-      (!ini || r.Data >= ini) && (!fim || r.Data <= fim) && !/numerario|dinheiro|cash/.test(chave(r.Modo_Pagamento)))
-      .map((r) => ({id: "R:" + texto(r.ID_Recibo), idRecibo: texto(r.ID_Recibo), valor: r.Valor, data: r.Data, referencia: texto(r.Referencia),
-        despacho: "", requisicao: texto(r.Documento), fornecedor: texto(r.Cliente), estado: "Recibo", tipo: "recibo"}));
+      (!ini || r.Data >= ini) && (!fim || r.Data <= fim) && !soNumerario(r.Modo_Pagamento) && daConta(conta, "", r.Conta_Bancaria))
+      .map((r) => {
+        const rec = C.reciboDasColunas(r.Tipo_Documento, r.Serie, r.Numero, r.Documento);
+        const k = rec && infoTipo(r.Tipo_Documento)?.recibo && !infoTipo(r.Tipo_Documento)?.liquida ? C.chaveRecibo(r.Empresa, rec) : "";
+        return {id: "R:" + texto(r.ID_Recibo), idRecibo: texto(r.ID_Recibo), valor: r.Valor, data: r.Data, referencia: texto(r.Referencia),
+          despacho: "", requisicao: texto(r.Documento), fornecedor: texto(r.Cliente), estado: "Recibo", tipo: "recibo", empresa: texto(r.Empresa),
+          recibo: k ? {...rec, codigo: texto(r.Documento) || rec.codigo} : null, chaveRecibo: k, origem: "PRIMAVERA"};
+      })
+      .filter((p) => !(p.chaveRecibo && (usados.chaves.has(p.chaveRecibo) || (tesouraria?.has(p.chaveRecibo) && cent(tesouraria.get(p.chaveRecibo)) === cent(p.valor)))))
+      .map((p) => (p.chaveRecibo && tesouraria?.has(p.chaveRecibo)
+        ? {...p, nota: "o mesmo recibo está na Tesouraria com " + C.formatar(tesouraria.get(p.chaveRecibo)) + ": verificar qual valor entrou no banco"} : p));
+  }
+
+  // Tesouraria (tbl_recebimentos): Recibo «RC-6/2026» e as colunas Tipo Doc Recibo · Ano Recibo · Nr Recibo.
+  // Um recibo pode ocupar várias linhas (uma por factura liquidada): as linhas do mesmo recibo, com a mesma data de
+  // recebimento e a mesma conta, são somadas num só crédito esperado. Linhas com datas ou contas diferentes ficam em
+  // partes separadas (o cliente pagou em transferências diferentes).
+  // Ficam de fora: notas de crédito (NC), canceladas, sem data de recebimento, numerário e linhas sem código de recibo.
+  const COL_REC = {empresa: "Empresa", recibo: "Recibo", tipo: "Tipo Doc Recibo", ano: "Ano Recibo", numero: "Nr Recibo", valor: "Valor",
+    dataRec: "Data de Recebimento", cliente: "Cliente", estado: "Estado", origem: "Origem", conta: "Conta", idConta: "ID_Conta", id: "ID_Recebimento"};
+  function linhasRecebimentos(linhas) {
+    const out = [], avisos = [];
+    for (const l of linhas || []) {
+      const rec = C.reciboDasColunas(l[COL_REC.tipo], l[COL_REC.ano], l[COL_REC.numero], l[COL_REC.recibo]);
+      if (!rec) continue;
+      if (rec.aviso) avisos.push(rec.aviso);
+      out.push({linha: l, rec, empresa: texto(l[COL_REC.empresa]), chaveRecibo: C.chaveRecibo(l[COL_REC.empresa], rec),
+        valor: arred(C.numero(l[COL_REC.valor])), data: C.data(l[COL_REC.dataRec]) || "", estado: chave(l[COL_REC.estado]),
+        origem: texto(l[COL_REC.origem]), idConta: texto(l[COL_REC.idConta]), conta: texto(l[COL_REC.conta]), cliente: texto(l[COL_REC.cliente])});
+    }
+    return {out, avisos};
+  }
+  function recebimentosParaBanco(linhas, {de = "", ate = "", toleranciaDias = 5, ligados = [], conta = null, valoresPrimavera = null} = {}) {
+    const usados = jaLigados(ligados);
+    const ini = margemData(de, -toleranciaDias), fim = margemData(ate, toleranciaDias);
+    const grupos = new Map();
+    for (const x of linhasRecebimentos(linhas).out) {
+      if (familiaRec(x.rec.tipo) !== "REC") continue; // NC e outros não são entradas de dinheiro
+      if (/cancel|anulad|estornad/.test(x.estado) || !x.data || !Number.isFinite(x.valor) || x.valor <= 0 || soNumerario(x.origem)) continue;
+      if (usados.chaves.has(x.chaveRecibo)) continue;
+      const k = x.chaveRecibo + "#" + x.data + "@" + (x.idConta || soAlfa(x.conta));
+      if (!grupos.has(k)) grupos.set(k, {...x, linhas: 0, valor: 0, clientes: new Set()});
+      const g = grupos.get(k); g.valor = arred(g.valor + x.valor); g.linhas++; if (x.cliente) g.clientes.add(x.cliente);
+    }
+    const partes = new Map();
+    for (const g of grupos.values()) partes.set(g.chaveRecibo, (partes.get(g.chaveRecibo) || 0) + 1);
+    const out = [];
+    for (const [k, g] of grupos) {
+      const [empresa, , ano, num] = g.chaveRecibo.split("|");
+      const nPartes = partes.get(g.chaveRecibo);
+      const idRecibo = [texto(g.empresa).toUpperCase() || empresa, g.rec.tipo, ano, num].join("|") + (nPartes > 1 ? "#" + g.data + "@" + (g.idConta || soAlfa(g.conta)) : "");
+      if (usados.ids.has(idRecibo) || (g.data < ini && ini) || (fim && g.data > fim) || !daConta(conta, g.idConta, g.conta)) continue;
+      const notas = [];
+      if (g.linhas > 1) notas.push("recibo com " + g.linhas + " linhas somadas na Tesouraria");
+      if (nPartes > 1) notas.push("recibo recebido em " + nPartes + " partes (datas ou contas diferentes)");
+      const vp = valoresPrimavera?.get(g.chaveRecibo);
+      if (vp != null && cent(vp) !== cent(g.valor) && nPartes === 1) notas.push("valor no PRIMAVERA " + C.formatar(vp) + " (Tesouraria " + C.formatar(g.valor) + "): verificar");
+      if (!g.idConta && !g.conta) notas.push("recibo sem conta na Tesouraria");
+      out.push({id: "R:" + idRecibo, idRecibo, valor: g.valor, data: g.data, referencia: "", despacho: "", requisicao: g.rec.codigo + (nPartes > 1 ? " (parte)" : ""),
+        fornecedor: [...g.clientes].join(" / "), estado: "Recibo", tipo: "recibo", empresa: g.empresa, recibo: g.rec, chaveRecibo: g.chaveRecibo,
+        origem: "Tesouraria", nota: notas.join("; ")});
+    }
+    return out.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+  }
+  const familiaRec = (t) => C.familiaRecibo(t);
+  // Junta as duas fontes sem contar o mesmo recibo duas vezes: quando o recibo (Empresa · RC/RE · Ano · Nº) está na
+  // Tesouraria com o mesmo valor, vale o registo da Tesouraria (data de recebimento e conta); o PRIMAVERA entra com os
+  // recibos que a Tesouraria não tem e, com uma nota, com os que lá estão com outro valor.
+  function recibosConciliacao({recibos = [], recebimentos = [], de = "", ate = "", toleranciaDias = 5, ligados = [], conta = null} = {}) {
+    const naTesouraria = new Map();
+    for (const x of linhasRecebimentos(recebimentos).out)
+      if (familiaRec(x.rec.tipo) === "REC" && !/cancel|anulad|estornad/.test(x.estado) && Number.isFinite(x.valor))
+        naTesouraria.set(x.chaveRecibo, arred((naTesouraria.get(x.chaveRecibo) || 0) + x.valor));
+    const valoresPrimavera = new Map();
+    for (const r of recibos) {
+      const rec = C.reciboDasColunas(r.Tipo_Documento, r.Serie, r.Numero, r.Documento);
+      if (rec && familiaRec(rec.tipo) === "REC") valoresPrimavera.set(C.chaveRecibo(r.Empresa, rec), arred(C.numero(r.Valor)));
+    }
+    const t = recebimentosParaBanco(recebimentos, {de, ate, toleranciaDias, ligados, conta, valoresPrimavera});
+    const p = recibosParaBanco(recibos, {de, ate, toleranciaDias, ligados, conta, tesouraria: naTesouraria});
+    return {recibos: [...t, ...p], avisos: linhasRecebimentos(recebimentos).avisos, daTesouraria: t.length, doPrimavera: p.length};
   }
 
   return Object.freeze({TIPOS, ESCALOES, partirDocumento, idDocumento, campo, cabecalho, lerListagem, comparar, paraGravar,
-    reconciliar, recibosParaBanco, hash, CAMPOS_FATURA, CAMPOS_RECIBO, empresaPorTexto, empresaPelosClientes, corrigirCodigo, conferirTotais});
+    reconciliar, recibosParaBanco, recebimentosParaBanco, recibosConciliacao, hash, CAMPOS_FATURA, CAMPOS_RECIBO, empresaPorTexto, empresaPelosClientes, corrigirCodigo, conferirTotais});
 });

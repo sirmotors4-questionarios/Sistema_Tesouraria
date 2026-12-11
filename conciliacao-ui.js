@@ -31,12 +31,22 @@
   window.TES_BANCOS = Object.freeze({extratos: extratosBase, movimentos: movimentosBase, conciliacoes: conciliacoesBase, consultaTemBase});
   const banco1 = (b) => String(b ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").trim().split(/\s+/)[0] || "";
 
-  const estado = {leitura: null, movimentos: [], saldoInicial: null, saldoFinal: null, pagamentos: [], resultado: null,
+  const estado = {leitura: null, movimentos: [], saldoInicial: null, saldoFinal: null, pagamentos: [], resultado: null, avisosRecibos: [],
     tab: "conciliados", confirmados: [], rejeitados: new Set(), desactualizado: false,
     ficheiro: null, origem: "ficheiro", gravados: [], msgBase: null, aGravar: false};
 
   // ---------- Conta ----------
-  const contaTexto = (c) => [c.Banco ?? c.Nome_Banco, c.Designacao_Conta, c.Numero_Conta ?? c["Nº de Conta"] ?? c.Nr_Conta, c.Moeda].map((v) => String(v ?? "").trim()).filter(Boolean).join(" · ");
+  // A conta escolhe-se pela designação do cadastro (tblContas) e o nº fica ligado a ela: vem do cadastro (Numero_Conta)
+  // ou, se a consulta não o trouxer, dos despachos com a mesma designação. Com uma conta escolhida o nº não se escreve.
+  // Sem conta escolhida («Todas as contas»), o campo do nº continua a servir de filtro livre.
+  const numeroDe = (c) => (c ? C.numeroDaConta(c, ctx().registos()) : {numero: "", origem: ""});
+  const contaTexto = (c) => {
+    const banco = String(c.Banco ?? c.Nome_Banco ?? "").trim(), desig = String(c.Designacao_Conta ?? "").trim();
+    const n = numeroDe(c).numero;
+    // «BCI - Tesouraria» já diz o banco: não o repetir («BCI · BCI - Tesouraria»)
+    const nome = desig && banco && desig.toUpperCase().startsWith(banco.toUpperCase()) ? desig : [banco, desig].filter(Boolean).join(" · ");
+    return [nome || String(c.ID_Conta ?? ""), n ? "Nº " + n : "sem nº", String(c.Moeda ?? "").trim()].filter(Boolean).join(" · ");
+  };
   function contasActivas() {
     return ctx().contas().filter((c) => String(c.Estado ?? "Activo").trim().toLowerCase() !== "inactivo" && String(c.ID_Conta ?? "").trim());
   }
@@ -50,15 +60,29 @@
     $("conc-fonte").textContent = ctx().ligado()
       ? "Dados da Tesouraria: consulta ao Excel (" + regs.length + " despesas)."
       : "Modo demonstração: são usadas as despesas de demonstração deste navegador (" + regs.length + ").";
+    mostrarNumero();
   }
   function contaSeleccionada() {
     const id = $("conc-conta").value;
     const c = contasActivas().find((x) => String(x.ID_Conta) === id);
-    return {id, numero: $("conc-conta-num").value.trim() || String(c?.Numero_Conta ?? c?.["Nº de Conta"] ?? "").trim(), banco: String(c?.Banco ?? "").trim(), texto: c ? contaTexto(c) : ""};
+    if (!c) return {id: "", numero: $("conc-conta-num").value.trim(), banco: "", designacao: "", texto: "", partilhada: [], origemNumero: ""};
+    const n = numeroDe(c);
+    return {id, numero: n.numero, banco: String(c.Banco ?? "").trim(), designacao: String(c.Designacao_Conta ?? "").trim(), texto: contaTexto(c),
+      partilhada: C.contasComMesmoNumero(contasActivas(), c, n.numero), origemNumero: n.origem};
+  }
+  // Campo do nº: ligado à conta escolhida (só leitura) e aviso quando o nº falta, vem dos despachos ou está repetido.
+  function mostrarNumero() {
+    const campo = $("conc-conta-num"), aviso = $("conc-conta-aviso"), k = contaSeleccionada();
+    campo.readOnly = !!k.id;
+    if (k.id) campo.value = k.numero;
+    campo.placeholder = k.id ? "A conta não tem nº no cadastro" : "Filtra os pagamentos por nº de conta";
+    const t = !k.id ? "" : !k.numero ? "A conta «" + k.designacao + "» não tem nº no cadastro (tblContas): os pagamentos são ligados pela designação."
+      : k.partilhada.length ? "O nº " + k.numero + " também está registado em «" + k.partilhada.map((x) => x.Designacao_Conta).join("», «") + "». Corrija o cadastro; até lá, os pagamentos são ligados pela designação «" + k.designacao + "»."
+      : k.origemNumero === "despachos" ? "Nº obtido dos despachos com a designação «" + k.designacao + "» (a consulta não devolveu o nº do cadastro)." : "";
+    if (aviso) { aviso.textContent = t; aviso.hidden = !t; }
   }
   $("conc-conta").addEventListener("change", () => {
-    const c = contaSeleccionada();
-    $("conc-conta-num").value = c.id ? String(contasActivas().find((x) => String(x.ID_Conta) === c.id)?.Numero_Conta ?? "") : "";
+    mostrarNumero();
     if (estado.origem === "base" && estado.leitura) reiniciar(true);
     desenharBase(); invalidar();
   });
@@ -93,10 +117,10 @@
     if (!lf || !lf.conta || $("conc-conta").value) return;
     const al = aliasDe(lf);
     if (al && al.idConta && contasActivas().some((c) => String(c.ID_Conta) === al.idConta)) {
-      $("conc-conta").value = al.idConta; $("conc-conta-num").value = al.numero || ""; return;
+      $("conc-conta").value = al.idConta; mostrarNumero(); return;
     }
-    const cand = contasActivas().filter((c) => C.mesmaConta(c.Numero_Conta ?? c["Nº de Conta"], lf.conta) && (!lf.banco || !c.Banco || banco1(c.Banco) === banco1(lf.banco)));
-    if (cand.length === 1) { $("conc-conta").value = String(cand[0].ID_Conta); $("conc-conta-num").value = String(cand[0].Numero_Conta ?? lf.conta); }
+    const cand = contasActivas().filter((c) => C.mesmaConta(numeroDe(c).numero, lf.conta) && (!lf.banco || !c.Banco || banco1(c.Banco) === banco1(lf.banco)));
+    if (cand.length === 1) { $("conc-conta").value = String(cand[0].ID_Conta); mostrarNumero(); }
     else if (!$("conc-conta-num").value) $("conc-conta-num").value = lf.conta;
   }
 
@@ -372,15 +396,25 @@
   function executar() {
     const conta = contaSeleccionada(), tol = Math.max(0, Math.min(30, Number($("conc-tol").value) || 0));
     // Fonte dos pagamentos: tblPagamentos (cheque, data e conta de cada saída) quando a consulta a devolve; senão, os despachos
-    const filtro = {idConta: conta.id, conta: conta.numero, banco: conta.banco, de: $("conc-de").value, ate: $("conc-ate").value, toleranciaDias: tol};
+    const filtro = {idConta: conta.id, conta: conta.numero, banco: conta.banco, designacao: conta.designacao, contaPartilhada: conta.partilhada.length > 0,
+      de: $("conc-de").value, ate: $("conc-ate").value, toleranciaDias: tol};
     const tblPag = T("tblPagamentos"), usaTabela = tblPag.length > 0;
     const despesas = usaTabela ? C.pagamentosDaTabela(tblPag, ctx().registos(), filtro) : C.pagamentosParaConciliar(ctx().registos(), filtro);
-    // Entradas do extracto ↔ recibos da base mãe (Recebimentos); os recibos já ligados a um crédito ficam de fora.
-    const BD = window.TES_BASE_DADOS, BASE = window.TES_BASE;
-    let recibos = [];
-    if (BD && BASE) { const d = BD.dados(); recibos = BASE.recibosParaBanco(d.recibos, {de: $("conc-de").value, ate: $("conc-ate").value, toleranciaDias: tol, ligados: d.ligacoes.map((l) => l.ID_Recibo)}); }
     // Já conciliados na base mãe: o movimento e os documentos ficam de fora (cada um só é conciliado uma vez)
     const gravadas = conciliacoesBase(), movConc = new Set(gravadas.map((l) => String(l.ID_Movimento)));
+    // Entradas do extracto ↔ recibos: os da Tesouraria (tbl_recebimentos: Tipo Doc Recibo · Ano Recibo · Nr Recibo, data de
+    // recebimento e conta) e os do PRIMAVERA (tbl_Recibos) que a Tesouraria não tem. O mesmo recibo nunca entra duas vezes
+    // (chave Empresa · RC/RE · Ano · Nº) e os já ligados a um crédito ficam de fora, venham de que fonte vierem.
+    const BD = window.TES_BASE_DADOS, BASE = window.TES_BASE;
+    let recibos = [];
+    estado.avisosRecibos = [];
+    if (BASE) {
+      const d = BD ? BD.dados() : {recibos: T("tbl_Recibos"), ligacoes: T("tbl_RecebimentosBanco")};
+      const ligados = [...d.ligacoes.map((l) => l.ID_Recibo), ...gravadas.filter((l) => String(l.Tipo_Documento) === "recibo").map((l) => l.ID_Documento)];
+      const rr = BASE.recibosConciliacao({recibos: d.recibos, recebimentos: T("tbl_recebimentos"), de: $("conc-de").value, ate: $("conc-ate").value,
+        toleranciaDias: tol, ligados, conta: conta.id ? {idConta: conta.id, designacao: conta.designacao, numero: conta.numero} : null});
+      recibos = rr.recibos; estado.avisosRecibos = rr.avisos;
+    }
     const docConc = new Set(gravadas.map((l) => String(l.Tipo_Documento) + "|" + String(l.ID_Documento)));
     estado.gravados = estado.movimentos.filter((m) => m.idBase && movConc.has(m.idBase)).map((m) => m.id);
     // Já conciliado: o pagamento (pagamento|ID_Pagamento) ou, de gravações antigas, a despesa (despesa|ID_Despesa)
@@ -407,7 +441,9 @@
     estado.desactualizado = false;
     $("conc-executar").textContent = "Conciliar";
     $("conc-fonte-pag").textContent = (usaTabela ? "Fonte: tblPagamentos. " : "Fonte: despachos (a consulta não devolveu tblPagamentos). ") + despesasLivres.length + " pagamento(s) da Tesouraria e " + recibosLivres.length + " recibo(s) por ligar no período" + (conta.texto ? " · " + conta.texto : conta.numero ? " · conta " + conta.numero : " · todas as contas") + "." +
-      (estado.gravados.length || estado.docsJaConciliados ? " Já conciliados na base mãe: " + estado.gravados.length + " movimento(s), " + estado.docsJaConciliados + " documento(s)." : "");
+      (estado.gravados.length || estado.docsJaConciliados ? " Já conciliados na base mãe: " + estado.gravados.length + " movimento(s), " + estado.docsJaConciliados + " documento(s)." : "") +
+      (T("tbl_recebimentos").length ? "" : " Recibos só do PRIMAVERA: a consulta não devolveu a tbl_recebimentos da Tesouraria.") +
+      (estado.avisosRecibos.length ? " Recibos a corrigir na Tesouraria (texto diferente das colunas): " + estado.avisosRecibos.slice(0, 5).join("; ") + (estado.avisosRecibos.length > 5 ? "…" : "") + "." : "");
     desenharResultado();
   }
   $("conc-executar").addEventListener("click", executar);
