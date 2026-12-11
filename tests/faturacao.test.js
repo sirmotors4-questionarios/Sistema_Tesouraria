@@ -126,3 +126,40 @@ test("recibos ↔ créditos do extracto: transferências emparelhadas, numerári
   assert.equal(r.pares.find((p) => p.mov === "m2").pags[0], "R:SIR MOTORS|RE|2026|11");
   assert.ok(!r.pares.some((p) => p.mov === "m3"));
 });
+
+test("recibos da Tesouraria (tbl_recebimentos) para a conciliação: agrupados por recibo, sem NC, canceladas nem sem data", () => {
+  const L = (o) => ({Empresa: "SIR", Recibo: "", "Tipo Doc Recibo": "RC", "Ano Recibo": 2026, "Nr Recibo": 0, Valor: 0, "Data de Recebimento": "2026-11-05",
+    Cliente: "Cliente Beta", Estado: "Finalizado", Origem: "Transferência", Conta: "BCI - Tesouraria", ID_Conta: "C1", ...o});
+  const linhas = [
+    L({Recibo: "RC-67/2026", "Nr Recibo": 67, Valor: 24500}), L({Recibo: "RC-67/2026", "Nr Recibo": 67, Valor: 21000}),   // 2 facturas, 1 recibo
+    L({Recibo: "RC-70/2026", "Nr Recibo": 70, Valor: 1000, "Data de Recebimento": "2026-11-05"}),
+    L({Recibo: "RC-70/2026", "Nr Recibo": 70, Valor: 2000, "Data de Recebimento": "2026-11-09"}),                         // 2 partes
+    L({Recibo: "NC-4/2026", "Tipo Doc Recibo": "NC", "Nr Recibo": 4, Valor: 500}),
+    L({Recibo: "RC-71/2026", "Nr Recibo": 71, Valor: 800, Estado: "Cancelada"}),
+    L({Recibo: "RC-72/2026", "Nr Recibo": 72, Valor: 800, "Data de Recebimento": ""}),
+    L({Recibo: "RC-73/2026", "Nr Recibo": 73, Valor: 900, ID_Conta: "C2", Conta: "BCI - Vendas"}),
+    L({Recibo: "RC-6/2026", Empresa: "Metrobus", "Nr Recibo": 6, Valor: 300})];
+  const r = B.recebimentosParaBanco(linhas, {de: "2026-11-01", ate: "2026-11-30", conta: {idConta: "C1"}});
+  const por = Object.fromEntries(r.map((p) => [p.idRecibo, p]));
+  assert.equal(por["SIR|RC|2026|67"].valor, 45500);
+  assert.match(por["SIR|RC|2026|67"].nota, /2 linhas somadas/);
+  assert.equal(r.filter((p) => p.chaveRecibo === "SIR|REC|2026|70").length, 2, "datas diferentes = partes separadas");
+  assert.ok(!r.some((p) => /\|(4|71|72|73)$/.test(p.idRecibo)), "NC, cancelada, sem data e outra conta ficam de fora");
+  assert.equal(por["METROBUS|RC|2026|6"].empresa, "Metrobus");
+  assert.equal(r.every((p) => p.tipo === "recibo" && p.recibo), true);
+});
+
+test("Tesouraria + PRIMAVERA: o mesmo recibo não entra duas vezes; valor diferente entra com nota; ligado num lado sai dos dois", () => {
+  const tes = [{Empresa: "SIR", Recibo: "RC-47/2026", "Tipo Doc Recibo": "RC", "Ano Recibo": 2026, "Nr Recibo": 47, Valor: 1896.5, "Data de Recebimento": "2026-11-10", Estado: "Finalizado", ID_Conta: "C1"},
+    {Empresa: "SIR", Recibo: "RC-49/2026", "Tipo Doc Recibo": "RC", "Ano Recibo": 2026, "Nr Recibo": 49, Valor: 21000, "Data de Recebimento": "2026-11-11", Estado: "Finalizado", ID_Conta: "C1"}];
+  const pri = [{ID_Recibo: "SIR|RE|2026|47", Empresa: "SIR", Tipo_Documento: "RE", Serie: "2026", Numero: 47, Documento: "RE 2026/47", Data: "2026-11-10", Valor: 1896.5, Estado: "Normal"},
+    {ID_Recibo: "SIR|RE|2026|49", Empresa: "SIR", Tipo_Documento: "RE", Serie: "2026", Numero: 49, Documento: "RE 2026/49", Data: "2026-11-11", Valor: 175000, Estado: "Normal"},
+    {ID_Recibo: "SIR|RE|2026|50", Empresa: "SIR", Tipo_Documento: "RE", Serie: "2026", Numero: 50, Documento: "RE 2026/50", Data: "2026-11-12", Valor: 500, Estado: "Normal"}];
+  const r = B.recibosConciliacao({recibos: pri, recebimentos: tes, de: "2026-11-01", ate: "2026-11-30"}).recibos;
+  const ids = r.map((p) => p.idRecibo).sort();
+  assert.deepEqual(ids, ["SIR|RC|2026|47", "SIR|RC|2026|49", "SIR|RE|2026|49", "SIR|RE|2026|50"]);
+  assert.match(r.find((p) => p.idRecibo === "SIR|RC|2026|49").nota, /PRIMAVERA 175\s000,00/);
+  assert.match(r.find((p) => p.idRecibo === "SIR|RE|2026|49").nota, /mesmo recibo está na Tesouraria/);
+  const ligado = B.recibosConciliacao({recibos: pri, recebimentos: tes, de: "2026-11-01", ate: "2026-11-30", ligados: ["SIR|RE|2026|47"]}).recibos;
+  assert.ok(!ligado.some((p) => p.chaveRecibo === "SIR|REC|2026|47"), "ligado pelo ID do PRIMAVERA também sai da Tesouraria");
+});

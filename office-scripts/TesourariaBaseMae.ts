@@ -18,8 +18,9 @@
  *                       ligado a um movimento e um movimento só a um conjunto de documentos (cuja soma = valor do banco).
  *                       Repetir o mesmo pedido não duplica. Os recibos também ficam em tbl_RecebimentosBanco.
  *  banco.desfazer     — remove a conciliação dos movimentos indicados (para corrigir uma ligação errada).
- *  base.consultar     — devolve as tabelas da base mãe (colunas + linhas em matriz, compacto) para o site, e também a
- *                       tblPagamentos do livro (nº do cheque de cada pagamento). Tabelas ainda não criadas vêm vazias.
+ *  base.consultar     — devolve as tabelas da base mãe (colunas + linhas em matriz, compacto) para o site, e também, do
+ *                       livro, a tblPagamentos (nº do cheque), a tblContas (nº de cada conta) e a tbl_recebimentos
+ *                       (recibos da Tesouraria). Tabelas da base mãe ainda não criadas vêm vazias.
  *                       Só leitura: não cria nem altera nada.
  *
  * Cria as tabelas na primeira utilização (folhas BM_*). Valida tudo antes de escrever; não apaga facturas nem recibos.
@@ -182,8 +183,9 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     return fim("OK", r.ligacoes + " ligação(ões) gravada(s).");
   }
   if (r.operacao === "base.consultar") {
-    // Tabelas do livro que o script só lê (nunca cria nem altera): pagamentos com o nº do cheque, para a conciliação
-    const EXTERNAS = ["tblPagamentos"];
+    // Tabelas do livro que o script só lê (nunca cria nem altera), para a conciliação: pagamentos com o nº do cheque,
+    // contas com o nº ligado à designação e recebimentos da Tesouraria (Tipo Doc Recibo · Ano Recibo · Nr Recibo).
+    const EXTERNAS = ["tblPagamentos", "tblContas", "tbl_recebimentos"];
     const pedidas = Array.isArray(p.tabelas) && (p.tabelas as unknown[]).length ? (p.tabelas as unknown[]).map((x) => texto(x)) : Object.keys(TABELAS).concat(EXTERNAS);
     const tabelas: TabelaLida[] = [];
     for (const nome of pedidas) {

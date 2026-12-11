@@ -223,3 +223,21 @@ test("base.consultar devolve também a tblPagamentos do livro (só leitura), sem
   assert.deepEqual(tp.colunas, cab);
   assert.deepEqual(tp.linhas, [["P1", "D1", 46087, "Cheque", "45564600", 20000]]);
 });
+
+test("base.consultar devolve a tblContas e a tbl_recebimentos do livro (só leitura), sem as criar", () => {
+  const w = livro();
+  let r = chamar(w, {operacao: "base.consultar"});
+  const nomes = (x) => JSON.parse(x.tabelas_json).map((t) => t.tabela);
+  assert.equal(nomes(r).includes("tblContas"), false);
+  assert.equal(w.getTable("tbl_recebimentos"), undefined);
+  const junta = (folha, nome, cab, linhas) => {
+    const f = w.addWorksheet(folha); f.getRangeByIndexes(0, 0, 1, cab.length).setValues([cab]);
+    f.addTable(f.getRangeByIndexes(0, 0, 1, cab.length), true).setName(nome); w.getTable(nome).rows = linhas;
+  };
+  junta("BD_Contas", "tblContas", ["ID_Conta", "Banco", "Designacao_Conta", "Numero_Conta"], [["C1", "BCI", "BCI - Tesouraria", "0000000001"]]);
+  junta("RECEBIMENTOS", "tbl_recebimentos", ["Empresa", "Recibo", "Tipo Doc Recibo", "Ano Recibo", "Nr Recibo", "Valor"], [["SIR", "RC-6/2026", "RC", 2026, 6, 1500]]);
+  r = chamar(w, {operacao: "base.consultar"});
+  const tabs = JSON.parse(r.tabelas_json);
+  assert.deepEqual(tabs.find((t) => t.tabela === "tblContas").linhas, [["C1", "BCI", "BCI - Tesouraria", "0000000001"]]);
+  assert.deepEqual(tabs.find((t) => t.tabela === "tbl_recebimentos").colunas.slice(2, 5), ["Tipo Doc Recibo", "Ano Recibo", "Nr Recibo"]);
+});
