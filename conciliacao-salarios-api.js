@@ -5,14 +5,19 @@ function configurar(u,t){u=String(u||"").trim();t=String(t||"").trim();if(u){let
 async function pedidoRH(payload){
  if(!url)throw Error("Configure a integração RH em Conectar base de dados.");
  const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json",...(token?{"Authorization":"Bearer "+token}:{})},body:JSON.stringify(payload),cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(110000)});
- let b;try{b=await r.json()}catch{}
+ let b;const raw=await r.text();try{b=JSON.parse(raw)}catch{}
  if(!r.ok||b?.ok!==true){
-  const mensagens=["Acção ou período inválido.","Empresa não autorizada ou não indicada.","Consulta desactivada. Configure autenticação e acesso antes de activar.","Falha na execução do Office Script. Verifique a ligação, o ficheiro e o script.","Período ou empresa inválida. Indique uma empresa autorizada."];
-  const detalhe=mensagens.includes(b?.erro)? " — "+b.erro:"";
-  throw Error("Consulta RH recusada ou indisponível (HTTP "+r.status+")."+detalhe+(r.status===400&&payload.action==="catalogo_salarios"?" Confirme se o fluxo está actualizado para a versão 9.":""));
+  const known={RH_ACCAO_INVALIDA:"Acção desconhecida.",RH_PERIODO_INVALIDO:"Indique empresa, ano e mês válidos.",RH_TABELA_AUSENTE:"Tabela tbl_lançamento não encontrada.",RH_COLUNAS_AUSENTES:"Colunas obrigatórias em falta no RH.",RH_LANCAMENTO_INVALIDO:"Existem lançamentos finalizados com ID duplicado/ausente, código ausente ou valor inválido. Corrija no RH antes de conciliar.",RH_TOTAL_INVALIDO:"Total salarial fora dos limites numéricos."};
+  const safe=["Acção ou período inválido.","Empresa não autorizada ou não indicada.","Consulta desactivada. Configure autenticação e acesso antes de activar.","Falha na execução do Office Script. Verifique a ligação, o ficheiro e o script.","Período ou empresa inválida. Indique uma empresa autorizada.","Lista de empresas autorizadas inválida.",...Object.values(known)];
+  const msg=typeof b?.erro==="string"?b.erro:raw.startsWith("Erro: ")?raw.slice(6).split(" | Diagnostico: ")[0].trim():"";
+  const code=Object.hasOwn(known,b?.codigo_erro)?b.codigo_erro:Object.keys(known).find(k=>known[k]===msg)||(msg.startsWith("Colunas em falta: ")? "RH_COLUNAS_AUSENTES":"");
+  let d=b?.diagnostico;if(!d&&raw.includes(" | Diagnostico: "))try{d=JSON.parse(raw.split(" | Diagnostico: ")[1])}catch{}
+  const counts=["linhas","autorizadas","excluidas_empresa","periodo_invalido","finalizados","outros","sem_empresa"].filter(k=>Number.isSafeInteger(d?.[k])&&d[k]>=0).map(k=>k+": "+d[k]).join(" · ");
+  throw Error(payload.action+" (HTTP "+r.status+"): "+(code?code+" — "+known[code]:safe.includes(msg)?msg:"Resposta recusada ou sem diagnóstico reconhecido.")+(counts?" · "+counts:""));
  }
  return b;
 }
+async function testar(){const g=generation;await pedidoRH({action:"testar_ligacao",ano:0,mes:0,empresa:""});if(g!==generation)throw Error("Ligação RH alterada.");}
 async function catalogo(forcar=false){
  if(!forcar&&catalogoCache)return catalogoCache;
  const g=generation,b=await pedidoRH({action:"catalogo_salarios",ano:0,mes:0,empresa:""});
@@ -34,5 +39,5 @@ async function consultar({ano,mes,empresa},forcar=false){
  const data={salarios:b.salarios,actualizado:new Date()};cache.set(key,data);return data;})();
  pending.set(key,p);try{return await p}finally{if(pending.get(key)===p)pending.delete(key);}
 }
-window.TES_SALARIOS_API=Object.freeze({configurar,consultar,catalogo,ligado:()=>!!url,limpar:()=>configurar("","")});
+window.TES_SALARIOS_API=Object.freeze({configurar,consultar,catalogo,testar,ligado:()=>!!url,limpar:()=>configurar("","")});
 })();
