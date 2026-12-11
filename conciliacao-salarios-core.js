@@ -21,6 +21,26 @@ function sugerir(salarios,movimentos){
  const restantes=rows.filter(s=>!pagos.has(s.id_lancamento)),total=restantes.reduce((n,s)=>n+cents(s.salario_liquido),0);
  const bm=ms.filter(m=>!usados.has(m.id)&&bulk(m)&&cents(-m.valor)===total);
  if(total>0&&bm.length===1)add("Bulk remanescente",restantes,bm);
+ // Bulk parcial: procurar subconjunto único de salários inteiros. Limite explícito de trabalho.
+ const parciais=ms.filter(m=>!usados.has(m.id)&&bulk(m));
+ for(const m of parciais){
+  const ss=rows.filter(s=>!pagos.has(s.id_lancamento)), alvo=cents(-m.valor);
+  if(!ss.length||alvo<=0||ss.length>120)continue;
+  const dp=new Map([[0,{count:1,indices:[]}]]);let limite=false;
+  for(let i=0;i<ss.length;i++){
+   const v=cents(ss[i].salario_liquido);
+   for(const [sum,entry] of [...dp.entries()].map(([k,e])=>[k,{count:e.count,indices:e.indices.slice()}])){
+    const next=sum+v;if(next>alvo)continue;
+    const old=dp.get(next);
+    if(old)dp.set(next,{count:Math.min(2,old.count+entry.count),indices:old.indices});
+    else dp.set(next,{count:entry.count,indices:[...entry.indices,i]});
+    if(dp.size>15000){limite=true;break;}
+   }
+   if(limite)break;
+  }
+  const hit=dp.get(alvo);
+  if(!limite&&hit?.count===1)add("Bulk parcial",hit.indices.map(i=>ss[i]),[m]);
+ }
  return {grupos,pendentes:rows.filter(s=>!pagos.has(s.id_lancamento)),movimentosPendentes:ms.filter(m=>!usados.has(m.id))};
 }
 const api={sugerir};if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.TES_SALARIOS_CORE=api;
