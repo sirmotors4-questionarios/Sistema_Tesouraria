@@ -201,3 +201,24 @@ Escolha **«Todas as contas»** e clique em **«Usar movimentos já gravados na 
 - **Movimentos sem conta no cadastro** ficam por conciliar, e o ecrã indica quantos são.
 - Um extracto lido de ficheiro continua a ser de uma só conta: escolha-a (ou deixe que seja reconhecida pelo nº no ficheiro).
 
+
+## Encargos bancários: não conciliáveis, agrupados
+
+As comissões, o imposto de selo, o IRPC e os juros cobrados pelo banco não têm documento na Tesouraria. **Depois** do emparelhamento, os movimentos que ficaram sem correspondência e são encargos saem da lista «Banco sem correspondência» e vão para o separador **«Encargos bancários»**. Se a Tesouraria tiver registado o encargo como despesa (por exemplo os juros de um empréstimo), ele é conciliado normalmente e não entra aqui.
+
+| Grupo | Tipos | Exemplos dos extractos |
+|---|---|---|
+| Comissões | TPA/POS · transferências · cheques · outras | «Comissão-Fecho TPA», «TSC-Fecho TPA», «Comissao de Transferencia MTR», «Despesa de transf. Local», «Comissão/Despesas de TEI», «Comunicações (SWIFT)», «Custos com emissão de livro de cheques», «Comissão Devolução Cheque» |
+| Imposto de selo | sobre serviços · sobre crédito e juros | «Debito do imposto de selo», «DEB IS Cobrança de Imposto de Selo», «Imposto de Selo sobre Comissão», «Imp. Selo Crédito», «Imposto de Selo Abertura» |
+| IRPC | sobre comissões · sobre imposto de selo | «IRPC COMISSAO», «IRPC IMPOSTO SELO» (ABSA) |
+| Juros | juros e encargos de crédito | «Juros Devedores D/O», «Juros Mora», «Pag.Juros Crédito», «Regularização de Juros» |
+| Devoluções de encargos | créditos que estornam um dos anteriores | «REG COMISSAO LIVRO DE CHEQUES», «DEV.Despesas de Expedien», «ANL-Comissão…» |
+
+**Não são encargos:** «Fecho TPA» a crédito (liquidação das vendas POS), «Transferencia MTR Cust Debit with charges» e «Transf. Telegr. SWIFT» (transferências), «Devolução cheque» (cheque devolvido), «TRANSF REF», mensalidades e carregamentos de cartões pré-pagos.
+
+- O separador mostra **um total por grupo e tipo**, e também por conta com «Todas as contas». Inclui o nº de movimentos, o valor e o período. «Ver movimentos» abre o detalhe.
+- **«Não é encargo»** devolve o movimento a «Banco sem correspondência». A decisão mantém-se ao conciliar de novo.
+- A percentagem conciliada conta só os movimentos que têm documento a conciliar. O cartão «Banco sem correspondência» indica à parte quantos encargos há e o seu valor.
+- No relatório CSV/Excel, estes movimentos têm o estado «Encargo bancário (não conciliável)» e a coluna «Encargo» com o grupo e o tipo.
+
+Nos 3 656 movimentos gravados das 7 contas, 1 480 dos que ficavam sem correspondência passam a encargos agrupados (−10,7 milhões MT; a maior parte são juros de crédito).

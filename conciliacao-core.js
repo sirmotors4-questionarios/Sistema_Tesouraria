@@ -853,6 +853,48 @@
     return pagamentosParaConciliar(linhas, opcoes).map((p) => ({...p, tipo: "pagamento", idDespesa: meta.get(p.id)?.idDespesa || ""}));
   }
 
+  // ---------- Encargos bancários (não conciliáveis, agrupados) ----------
+  // Comissões, imposto de selo, IRPC e juros cobrados pelo banco não têm documento na Tesouraria: não se conciliam,
+  // agrupam-se por tipo. Só são classificados os movimentos que ficaram sem correspondência (se a Tesouraria registou
+  // o encargo como despesa, a conciliação normal liga-o primeiro). Textos vistos nos extractos BCI, ABSA e Vista Bank.
+  // Não são encargos: transferências «Cust Debit/Credit with charges», «Transf. Telegr.», «TRANSF REF», mensalidades.
+  const NAO_ENCARGO = /cust (debit|credit) with charges|transf\.? telegr|^transf(erencia)? ref|^trf\b|mensalidade/;
+  const REGRAS_ENCARGO = [
+    [/\birpc\b/, "IRPC", (t) => (/selo/.test(t) ? "IRPC sobre imposto de selo" : "IRPC sobre comissões")],
+    [/selo|^deb is\b|\bis cobranca/, "Imposto de selo", (t) => (/juro|credito|abertura|diferimento/.test(t) ? "Imposto de selo sobre crédito e juros" : "Imposto de selo sobre serviços")],
+    [/\bjuros?\b/, "Juros", () => "Juros e encargos de crédito"],
+    [/(comis+[a-z]*|tsc)\W*fecho tpa/, "Comissões", () => "Comissões de TPA/POS"], // «Fecho TPA» sozinho é a liquidação das vendas
+    [/(comis+[a-z]*|despesas?|custos?)\b.*(cheq|chq|\bcq\b|livro)/, "Comissões", () => "Comissões de cheques"], // «Devolução cheque» é o cheque devolvido
+    [/(comis+[a-z]*|despesas?)\b.*(transf|tranf|swift|correspondente|\btei\b|\bmtr\b|liquidacao)|comunicac[a-z]* \(?swift|mtr enviadas comissao/, "Comissões", () => "Comissões de transferências"],
+    [/comis+|anuidade|carta abonat|^deb co\b|despesas? de expedien|consulta saldo/, "Comissões", () => "Outras comissões e despesas"],
+  ];
+  // → {grupo, categoria} ou null. Créditos com estes textos são estornos do banco: grupo «Devoluções de encargos».
+  function encargoBancario(m) {
+    const t = chaveTexto(m?.descricao).replace(/\s+/g, " ");
+    if (!t || NAO_ENCARGO.test(t)) return null;
+    for (const [re, grupo, cat] of REGRAS_ENCARGO) {
+      if (!re.test(t)) continue;
+      const categoria = cat(t);
+      return Number(m.valor) > 0 ? {grupo: "Devoluções de encargos", categoria} : {grupo, categoria};
+    }
+    return null;
+  }
+  // Totais por grupo e categoria (e por conta, quando os movimentos a trazem). valor: débitos negativos, créditos positivos.
+  function agruparEncargos(movimentos) {
+    const mapa = new Map();
+    for (const m of movimentos) {
+      const e = m.encargo || encargoBancario(m);
+      if (!e) continue;
+      const k = [e.grupo, e.categoria, m.contaTexto || ""].join("|");
+      if (!mapa.has(k)) mapa.set(k, {grupo: e.grupo, categoria: e.categoria, conta: m.contaTexto || "", movimentos: 0, valor: 0, de: m.data, ate: m.data, ids: []});
+      const g = mapa.get(k);
+      g.movimentos++; g.valor = Math.round((g.valor + m.valor) * 100) / 100; g.ids.push(m.id);
+      if (m.data < g.de) g.de = m.data; if (m.data > g.ate) g.ate = m.data;
+    }
+    const ordem = ["Comissões", "Imposto de selo", "IRPC", "Juros", "Devoluções de encargos"];
+    return [...mapa.values()].sort((a, b) => ordem.indexOf(a.grupo) - ordem.indexOf(b.grupo) || a.categoria.localeCompare(b.categoria) || a.conta.localeCompare(b.conta));
+  }
+
   function resumo(movimentos, pagamentos, resultado) {
     const porId = new Map(movimentos.map((m) => [m.id, m]));
     const confirmados = resultado.pares.filter((p) => p.estado === "automatico" || p.estado === "confirmado");
@@ -867,7 +909,9 @@
       bancoSemPar: resultado.bancoSemPar.length, valorBancoSemPar: somaMov(resultado.bancoSemPar),
       tesourariaSemPar: resultado.tesourariaSemPar.length,
       valorTesourariaSemPar: resultado.tesourariaSemPar.reduce((s, id) => s + (pagPorId.get(id)?.valor || 0), 0),
-      percentagem: movimentos.length ? Math.round(100 * confirmados.length / movimentos.length) : 0,
+      // Encargos bancários não entram na percentagem: não há documento para conciliar
+      encargos: (resultado.encargos || []).length, valorEncargos: (resultado.encargos || []).reduce((s, id) => s + (porId.get(id)?.valor || 0), 0),
+      percentagem: movimentos.length - (resultado.encargos || []).length ? Math.round(100 * confirmados.length / (movimentos.length - (resultado.encargos || []).length)) : 0,
     };
   }
 
@@ -875,6 +919,7 @@
   function relatorio(movimentos, pagamentos, resultado) {
     const porMov = new Map(), porPag = new Map(pagamentos.map((p) => [p.id, p]));
     for (const p of resultado.pares) porMov.set(p.mov, p);
+    const encargos = new Set(resultado.encargos || []);
     // Conciliação de várias contas de uma vez: cada linha leva a conta (só quando os movimentos a trazem).
     const comConta = movimentos.some((m) => m.contaTexto);
     const linhas = movimentos.map((m) => {
@@ -884,7 +929,8 @@
         ...(comConta ? {"Conta": m.contaTexto || ""} : {}),
         "Data banco": m.data, "Descritivo banco": m.descricao, "Referência banco": m.referencia,
         "Débito": m.valor < 0 ? -m.valor : "", "Crédito": m.valor > 0 ? m.valor : "", "Saldo": m.saldo ?? "",
-        "Estado": !par ? (m.valor > 0 ? "Crédito sem contrapartida" : "Sem correspondência") : par.estado === "sugerido" ? "Sugerido (por confirmar)" : "Conciliado",
+        "Estado": encargos.has(m.id) ? "Encargo bancário (não conciliável)" : !par ? (m.valor > 0 ? "Crédito sem contrapartida" : "Sem correspondência") : par.estado === "sugerido" ? "Sugerido (por confirmar)" : "Conciliado",
+        ...(encargos.size ? {"Encargo": encargos.has(m.id) ? (() => { const e = m.encargo || encargoBancario(m); return e ? e.grupo + " · " + e.categoria : ""; })() : ""} : {}),
         "Tipo": par?.tipo || "", "Pontuação": par?.pontos ?? "", "Motivos": par ? par.motivos.join("; ") : "",
         "Requisição": pags.map((p) => p.requisicao).join(" + "), "Nº Despacho": pags.map((p) => p.despacho).join(" + "),
         "Ref. Pagamento": pags.map((p) => p.referencia).join(" + "), "Fornecedor": pags.map((p) => p.fornecedor).join(" + "),
@@ -918,5 +964,6 @@
   return Object.freeze({numero, data, campoDoCabecalho, detectarCabecalho, matrizParaMovimentos, linhasPdfParaMatriz,
     textoParaMovimentos, validar, pontuar, conciliar, pagamentosParaConciliar, resumo, relatorio, csv, formatar, CAMPOS,
     idsMovimentos, nomePadronizado, contaDoFicheiro, mesmaConta, movimentosParaBase, movimentosDaBase, pagamentosDaTabela,
-    codigoRecibo, reciboDasColunas, chaveRecibo, familiaRecibo, reciboNoTexto, numeroDaConta, contasComMesmoNumero});
+    codigoRecibo, reciboDasColunas, chaveRecibo, familiaRecibo, reciboNoTexto, numeroDaConta, contasComMesmoNumero,
+    encargoBancario, agruparEncargos});
 });
