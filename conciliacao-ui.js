@@ -550,7 +550,7 @@
 
   // RH: sugestões independentes, sem gravação até existir validação na base mãe.
   const rhApi=window.TES_SALARIOS_API, rhCore=window.TES_SALARIOS_CORE;
-  let rhResultado=null, rhVersao=0, rhPeriodos=[], rhCatalogoVersao=0;
+  let rhResultado=null, rhVersao=0, rhPeriodos=[], rhCatalogoVersao=0, rhCatalogoCarregado=false, rhCatalogoOcupado=false;
   const nomesMesRH=["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
   function limparRH(){rhVersao++;rhResultado=null;$("rh-salary-status").textContent="";if(estado.tab==="salarios")desenharResultado();}
   function opcoesRH(id,valores,rotulo,formatar=v=>v){
@@ -565,23 +565,23 @@
     const e=$("rh-salary-company").value;
     opcoesRH("rh-salary-year",[...new Set(rhPeriodos.filter(p=>p.empresa===e).map(p=>p.ano))].sort((a,b)=>b-a),"Seleccione ano");
     const a=Number($("rh-salary-year").value);
-    opcoesRH("rh-salary-month",[...new Set(rhPeriodos.filter(p=>p.empresa===e&&p.ano===a).map(p=>p.mes))].sort((a,b)=>a-b),"Seleccione mês",v=>nomesMesRH[v-1]);
+    opcoesRH("rh-salary-month",[...new Set(rhPeriodos.filter(p=>p.empresa===e&&p.ano===a).map(p=>p.mes))].sort((a,b)=>a-b),"Seleccione mês",v=>{const p=rhPeriodos.find(p=>p.empresa===e&&p.ano===a&&p.mes===v);return nomesMesRH[v-1]+(Number.isInteger(p?.finalizados)?" ("+p.finalizados+" finalizados)":"");});
     $("rh-salary-sync").disabled=!e||!a||!$("rh-salary-month").value;
   }
   async function carregarCatalogoRH(forcar=false){
-    const v=++rhCatalogoVersao; const status=$("rh-salary-status"), estadoLig=$("rh-salary-state");
+    if(!rhApi.ligado()||rhCatalogoOcupado)return;rhCatalogoOcupado=true;rhCatalogoCarregado=false;const v=++rhCatalogoVersao; const status=$("rh-salary-status"), estadoLig=$("rh-salary-state");
     limparRH(); $("rh-salary-sync").disabled=true; $("rh-salary-refresh").disabled=true;
     status.textContent=estadoLig.textContent="A consultar empresas e períodos disponíveis no RH…";
     try{
       const p=await rhApi.catalogo(forcar); if(v!==rhCatalogoVersao)return;
-      rhPeriodos=p; filtrosRH();
+      rhPeriodos=p;rhCatalogoCarregado=true; filtrosRH();
       estadoLig.textContent="Ligação validada · "+p.length+" períodos empresa/mês disponíveis.";
-      status.textContent=p.length?"Seleccione a empresa, o ano e o mês salarial.":"Não existem períodos finalizados para as empresas autorizadas.";
+      status.textContent=p.length?"Seleccione a empresa, o ano e o mês salarial.":"Não existem períodos salariais válidos no RH.";
     }catch(e){if(v===rhCatalogoVersao){rhPeriodos=[];filtrosRH();status.textContent=estadoLig.textContent=e.message;}}
-    finally{if(v===rhCatalogoVersao)$("rh-salary-refresh").disabled=false;}
+    finally{if(v===rhCatalogoVersao){rhCatalogoOcupado=false;$("rh-salary-refresh").disabled=false;}}
   }
-  $("rh-salary-connect").addEventListener("click",()=>{try{rhApi.configurar($("rh-salary-url").value,$("rh-salary-token").value);$("rh-salary-token").value="";rhPeriodos=[];filtrosRH();carregarCatalogoRH(true);}catch(e){$("rh-salary-state").textContent=e.message;}});
-  function desligarRH(){rhCatalogoVersao++;rhApi.limpar();rhPeriodos=[];filtrosRH();$("rh-salary-refresh").disabled=false;$("rh-salary-url").value="";$("rh-salary-token").value="";$("rh-salary-state").textContent="RH desligado.";limparRH();}
+  $("rh-salary-connect").addEventListener("click",async()=>{const b=$("rh-salary-connect");b.disabled=true;const v=++rhCatalogoVersao;rhCatalogoCarregado=false;rhCatalogoOcupado=false;try{rhApi.configurar($("rh-salary-url").value,$("rh-salary-token").value);$("rh-salary-token").value="";rhPeriodos=[];limparRH();filtrosRH();$("rh-salary-state").textContent="A testar ligação RH…";await rhApi.testar();if(v!==rhCatalogoVersao)return;$("rh-salary-state").textContent="Ligação RH validada. Abra Salários para carregar os períodos.";if(estado.tab==="salarios")await carregarCatalogoRH(true);}catch(e){if(v===rhCatalogoVersao){$("rh-salary-state").textContent=e.message;$("rh-salary-status").textContent=e.message;}}finally{b.disabled=false;}});
+  function desligarRH(){rhCatalogoVersao++;rhCatalogoCarregado=false;rhCatalogoOcupado=false;rhApi.limpar();rhPeriodos=[];filtrosRH();$("rh-salary-refresh").disabled=false;$("rh-salary-url").value="";$("rh-salary-token").value="";$("rh-salary-state").textContent="RH desligado.";limparRH();}
   $("rh-salary-disconnect").addEventListener("click",desligarRH);
   $("disconnect-db").addEventListener("click",desligarRH);
   for(const id of ["rh-salary-company","rh-salary-year","rh-salary-month"])$(id).addEventListener("change",()=>{limparRH();filtrosRH();});
@@ -632,8 +632,8 @@
       executar();estado.tab="salarios";desenharResultado();status.textContent="Grupo gravado na base mãe. Sincronize para rever os salários restantes.";avisarBancos();
     }catch(e){status.textContent=e.message;b.disabled=false;}
   }
-  $("rh-salary-sync").addEventListener("click",()=>sincronizarRH(false));
-  $("rh-salary-refresh").addEventListener("click",async()=>{await carregarCatalogoRH(true);if(!$("rh-salary-sync").disabled)await sincronizarRH(true);});
+  $("rh-salary-sync").addEventListener("click",()=>sincronizarRH(true));
+  $("rh-salary-refresh").addEventListener("click",async()=>{await carregarCatalogoRH(true);});
   function desenharResultado() {
     $("rh-salary-panel").hidden = estado.tab !== "salarios";
     const res = estado.resultado;
@@ -721,7 +721,7 @@
     $("conc-res-head").innerHTML = head;
     $("conc-res-body").innerHTML = body || '<tr><td colspan="9" class="empty">Nada nesta lista.</td></tr>';
   }
-  document.querySelectorAll("[data-conc-tab]").forEach((b) => b.addEventListener("click", () => { estado.tab = b.dataset.concTab; desenharResultado(); }));
+  document.querySelectorAll("[data-conc-tab]").forEach((b) => b.addEventListener("click", () => { estado.tab = b.dataset.concTab; desenharResultado(); if(estado.tab==="salarios"&&rhApi.ligado()&&!rhCatalogoCarregado&&!rhCatalogoOcupado)carregarCatalogoRH(); }));
   $("conc-res-body").addEventListener("click", (e) => {
     const b = e.target.closest("[data-res]"); if (!b || !estado.resultado) return;
     const mov = b.closest("tr").dataset.mov, res = estado.resultado;
