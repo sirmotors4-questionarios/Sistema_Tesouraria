@@ -188,3 +188,16 @@ Medido com a base de 11/12/2026, nos créditos já importados das contas BCI, AB
 | Pares 1:1 crédito ↔ recibo (automáticos + sugestões) | 44 | **62** |
 
 Os recibos do PRIMAVERA já não entram em todas as contas: os que têm `Conta_Bancaria` só entram na sua conta.
+
+## Conciliar todas as contas de uma vez
+
+Escolha **«Todas as contas»** e clique em **«Usar movimentos já gravados na base mãe»**. São carregados os movimentos por conciliar de todas as contas.
+
+- **Cada conta é conciliada só com os seus documentos.** Cada movimento pertence à conta do seu `ID_Conta` (ou do nº e banco, nos movimentos antigos). Só é emparelhado com os pagamentos e recibos dessa conta, pelas mesmas regras de uma só conta. Um débito de 7 000 MT na ABSA nunca é ligado a um pagamento de 7 000 MT do BCI.
+- Um documento **sem conta registada** pode ser candidato em mais de uma conta, mas só é ligado uma vez.
+- Os resultados aparecem num só ecrã. Cada linha mostra a conta por baixo da data, e o relatório CSV/Excel ganha a coluna «Conta».
+- «Associar…» só oferece os documentos da conta do movimento.
+- «Gravar conciliação» grava cada ligação com o nº da conta do seu movimento.
+- **Movimentos sem conta no cadastro** ficam por conciliar, e o ecrã indica quantos são.
+- Um extracto lido de ficheiro continua a ser de uma só conta: escolha-a (ou deixe que seja reconhecida pelo nº no ficheiro).
+

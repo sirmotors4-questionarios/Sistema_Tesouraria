@@ -476,7 +476,7 @@
     return (linhas || []).map((l) => ({
       id: texto(l.ID_Movimento), idBase: texto(l.ID_Movimento), data: iso(l.Data_Movimento), dataValor: iso(l.Data_Valor),
       descricao: texto(l.Descricao), referencia: texto(l.Referencia), valor: numero(l.Valor), saldo: l.Saldo === "" || l.Saldo == null ? null : numero(l.Saldo),
-      conta: texto(l.Conta), origem: "base",
+      conta: texto(l.Conta), idConta: texto(l.ID_Conta), banco: texto(l.Banco), origem: "base",
     })).filter((m) => m.id && m.data && Number.isFinite(m.valor) && !excluir.has(m.id) && (!conta || mesmaConta(m.conta, conta)) && (!de || m.data >= de) && (!ate || m.data <= ate))
       .sort((a, b) => a.data.localeCompare(b.data));
   }
@@ -875,10 +875,13 @@
   function relatorio(movimentos, pagamentos, resultado) {
     const porMov = new Map(), porPag = new Map(pagamentos.map((p) => [p.id, p]));
     for (const p of resultado.pares) porMov.set(p.mov, p);
+    // Conciliação de várias contas de uma vez: cada linha leva a conta (só quando os movimentos a trazem).
+    const comConta = movimentos.some((m) => m.contaTexto);
     const linhas = movimentos.map((m) => {
       const par = porMov.get(m.id);
       const pags = par ? par.pags.map((id) => porPag.get(id)).filter(Boolean) : [];
       return {
+        ...(comConta ? {"Conta": m.contaTexto || ""} : {}),
         "Data banco": m.data, "Descritivo banco": m.descricao, "Referência banco": m.referencia,
         "Débito": m.valor < 0 ? -m.valor : "", "Crédito": m.valor > 0 ? m.valor : "", "Saldo": m.saldo ?? "",
         "Estado": !par ? (m.valor > 0 ? "Crédito sem contrapartida" : "Sem correspondência") : par.estado === "sugerido" ? "Sugerido (por confirmar)" : "Conciliado",
@@ -890,7 +893,7 @@
     });
     for (const id of resultado.tesourariaSemPar) {
       const p = porPag.get(id);
-      linhas.push({"Data banco": "", "Descritivo banco": "", "Referência banco": "", "Débito": "", "Crédito": "", "Saldo": "",
+      linhas.push({...(comConta ? {"Conta": p.banco || p.conta || ""} : {}), "Data banco": "", "Descritivo banco": "", "Referência banco": "", "Débito": "", "Crédito": "", "Saldo": "",
         "Estado": "Pagamento sem movimento no extracto", "Tipo": "", "Pontuação": "", "Motivos": "",
         "Requisição": p.requisicao, "Nº Despacho": p.despacho, "Ref. Pagamento": p.referencia, "Fornecedor": p.fornecedor,
         "Data de Saída": p.data || "", "Valor Tesouraria": p.valor});

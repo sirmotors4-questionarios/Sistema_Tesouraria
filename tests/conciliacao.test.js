@@ -296,3 +296,13 @@ test("associação pelo nº do cheque: data fora da janela e valor diferente fic
   assert.ok(r.pares.every((p) => p.estado === "sugerido"), "nunca automático");
   assert.deepEqual(r.tesourariaSemPar, []);
 });
+
+test("relatório com todas as contas: cada linha diz a conta; com uma só conta o formato não muda", () => {
+  const movs = [{id: "a", data: "2026-11-03", descricao: "X", referencia: "", valor: -10, contaTexto: "BCI - Tesouraria"},
+    {id: "b", data: "2026-11-03", descricao: "Y", referencia: "", valor: -20, contaTexto: "ABSA - Financiamento"}];
+  const pags = [{id: "p", valor: 10, data: "2026-11-03", requisicao: "R1", banco: "BCI - Tesouraria"}, {id: "q", valor: 99, data: "2026-11-03", requisicao: "R2", banco: "ABSA - Financiamento"}];
+  const r = C.conciliar(movs, pags, {toleranciaDias: 5});
+  const l = C.relatorio(movs, pags, r);
+  assert.deepEqual(l.map((x) => x.Conta), ["BCI - Tesouraria", "ABSA - Financiamento", "ABSA - Financiamento"]);
+  assert.equal("Conta" in C.relatorio(movs.map(({contaTexto, ...m}) => m), pags, r)[0], false);
+});
