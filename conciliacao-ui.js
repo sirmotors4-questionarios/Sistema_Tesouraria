@@ -446,6 +446,7 @@
     }
   }
   function executarCalculo() {
+    limparRH();
     const conta = contaSeleccionada(), tol = Math.max(0, Math.min(30, Number($("conc-tol").value) || 0));
     const de = $("conc-de").value, ate = $("conc-ate").value, usaTabela = T("tblPagamentos").length > 0;
     if (de && ate && de > ate) throw new Error("A data inicial não pode ser posterior à final.");
@@ -546,7 +547,66 @@
   // Com todas as contas, cada linha diz de que conta é o movimento.
   const contaNaLinha = (m) => (estado.todasContas && m ? '<br><span class="note">' + esc(m.contaTexto || "") + "</span>" : "");
   const porPag = () => new Map(estado.pagamentos.map((p) => [p.id, p]));
+
+  // RH: sugestões independentes, sem gravação até existir validação na base mãe.
+  const rhApi=window.TES_SALARIOS_API, rhCore=window.TES_SALARIOS_CORE;
+  let rhResultado=null, rhVersao=0;
+  function limparRH(){rhVersao++;rhResultado=null;$("rh-salary-status").textContent="";if(estado.tab==="salarios")desenharResultado();}
+  $("rh-salary-connect").addEventListener("click",()=>{try{rhApi.configurar($("rh-salary-url").value,$("rh-salary-token").value);$("rh-salary-token").value="";limparRH();$("rh-salary-state").textContent="Configurado nesta sessão; sincronize um período para validar a ligação.";}catch(e){$("rh-salary-state").textContent=e.message;}});
+  function desligarRH(){rhApi.limpar();$("rh-salary-url").value="";$("rh-salary-token").value="";$("rh-salary-state").textContent="RH desligado.";limparRH();}
+  $("rh-salary-disconnect").addEventListener("click",desligarRH);
+  $("disconnect-db").addEventListener("click",desligarRH);
+  for(const id of ["rh-salary-company","rh-salary-year","rh-salary-month","conc-de","conc-ate","conc-conta"])$(id).addEventListener("change",limparRH);
+  async function sincronizarRH(forcar){
+    const v=++rhVersao;rhResultado=null;
+    const status=$("rh-salary-status"), buttons=[$("rh-salary-sync"),$("rh-salary-refresh")];
+    buttons.forEach(b=>b.disabled=true);
+    try{
+      if(!ctx().ligado()||!estado.resultado||estado.desactualizado)throw Error("Ligue a Tesouraria e execute primeiro a conciliação bancária.");
+      const empresa=$("rh-salary-company").value.trim(),ano=Number($("rh-salary-year").value),mes=Number($("rh-salary-month").value);
+      status.textContent="A consultar salários e comparar movimentos…";
+      const data=await rhApi.consultar({empresa,ano,mes},forcar);
+      if(v!==rhVersao)return;
+      const norm=x=>String(x??"").trim().toLowerCase();
+      const conta=contaSeleccionada(), cadastro=contasActivas().find(c=>String(c.ID_Conta)===String(conta.id));
+      const livres=new Set(estado.resultado.bancoSemPar);
+      const movs=estado.movimentos.filter(m=>{
+        if(!livres.has(m.id)||m.valor>=0)return false;
+        const c=estado.todasContas?contasActivas().find(c=>String(c.ID_Conta)===String(m.idContaCad)):cadastro;
+        return !!c&&norm(c.Empresa||c.Nome_Empresa)===norm(empresa);
+      });
+      const existentes=conciliacoesBase();
+      const pagos=new Set(existentes.filter(l=>l.Tipo_Documento==="salario").map(l=>String(l.ID_Documento)));
+      rhResultado=rhCore.sugerir(data.salarios.filter(x=>!pagos.has(String(x.id_lancamento))),movs);
+      rhResultado.empresa=empresa;rhResultado.periodo=ano+"-"+String(mes).padStart(2,"0");
+      rhResultado.gravados=existentes.filter(l=>l.Tipo_Documento==="salario"&&norm(l.Empresa_RH)===norm(empresa)&&String(l.Periodo_RH)===rhResultado.periodo);
+      rhResultado.grupos.forEach(g=>g.id=crypto.randomUUID());
+      status.textContent=data.salarios.length+" salários · "+movs.length+" débitos elegíveis da empresa · RH actualizado às "+data.actualizado.toLocaleTimeString()+" · Sugestões sujeitas a confirmação."+(!movs.length?" Confirme a empresa no cadastro das contas e os movimentos sem correspondência.":"");
+      $("rh-salary-state").textContent="Consulta validada às "+data.actualizado.toLocaleTimeString();
+      estado.tab="salarios";desenharResultado();
+    }catch(e){if(v===rhVersao){status.textContent=e.message;desenharResultado();}}finally{buttons.forEach(b=>b.disabled=false);}
+  }
+  async function gravarRH(i,b){
+    const g=rhResultado?.grupos[i], empresa=rhResultado?.empresa, periodo=rhResultado?.periodo;
+    if(!g||estado.desactualizado||!escrita())return;
+    const livres=new Set(estado.resultado.bancoSemPar), base=idsBase();
+    if(!g.movimentos.every(m=>livres.has(m.id)&&m.idBase&&base.has(m.idBase))) { $("rh-salary-status").textContent="Movimentos já associados ou não gravados. Recalcule.";return; }
+    if(!confirm("Confirma este grupo salarial de "+mt(g.valor)+" MT, empresa "+empresa+", período "+periodo+"? Correspondências colectivas não comprovam beneficiários individualmente."))return;
+    b.disabled=true;
+    const status=$("rh-salary-status");
+    try{
+      await ctx().escrever({operacao:"banco.conciliar_salarios",id_pedido:crypto.randomUUID(),id_grupo:g.id,empresa,periodo,metodo:g.tipo,salarios:g.salarios,movimentos:g.movimentos.map(m=>m.idBase)});
+      // Bloquear os movimentos imediatamente mesmo se a consulta de actualização falhar.
+      for(const m of g.movimentos)sessao.conciliacoes.push({ID_Movimento:m.idBase,Tipo_Documento:"salario",ID_Grupo_Salarial:g.id});
+      for(const x of g.salarios)sessao.conciliacoes.push({ID_Documento:x.id_lancamento,Tipo_Documento:"salario",ID_Grupo_Salarial:g.id,Empresa_RH:empresa,Periodo_RH:periodo});
+      try{await ctx().recarregarBase();sessao.conciliacoes=sessao.conciliacoes.filter(l=>l.ID_Grupo_Salarial!==g.id||!T("tbl_ConciliacaoBancaria").some(x=>x.ID_Grupo_Salarial===g.id));}catch{}
+      executar();estado.tab="salarios";desenharResultado();status.textContent="Grupo gravado na base mãe. Sincronize para rever os salários restantes.";avisarBancos();
+    }catch(e){status.textContent=e.message;b.disabled=false;}
+  }
+  $("rh-salary-sync").addEventListener("click",()=>sincronizarRH(false));
+  $("rh-salary-refresh").addEventListener("click",()=>sincronizarRH(true));
   function desenharResultado() {
+    $("rh-salary-panel").hidden = estado.tab !== "salarios";
     const res = estado.resultado;
     if (!res) { $("conc-resumo").innerHTML = ""; $("conc-res-head").innerHTML = ""; $("conc-res-body").innerHTML = '<tr><td class="empty">Clique em «Conciliar» para comparar o extracto com as saídas da Tesouraria.</td></tr>'; return; }
     const gravados = new Set(estado.gravados), disponiveis = estado.movimentos.filter((m) => (!estado.idsPeriodo || estado.idsPeriodo.has(m.id)) && !gravados.has(m.id));
@@ -562,7 +622,7 @@
       (estado.desactualizado ? '<p class="conc-aviso">Os movimentos ou a conta mudaram. Clique em «Conciliar novamente».</p>' : "");
     document.querySelectorAll("[data-conc-tab]").forEach((b) => {
       b.classList.toggle("active", b.dataset.concTab === estado.tab);
-      const n = {conciliados: s.conciliados, sugeridos: s.sugeridos, banco: s.bancoSemPar, encargos: s.encargos, tesouraria: s.tesourariaSemPar, gravados: estado.gravados.length, fechos: s.fechos}[b.dataset.concTab];
+      const n = {conciliados: s.conciliados, sugeridos: s.sugeridos, banco: s.bancoSemPar, encargos: s.encargos, tesouraria: s.tesourariaSemPar, gravados: estado.gravados.length, fechos: s.fechos, salarios: rhResultado?.grupos.length || 0}[b.dataset.concTab];
       b.dataset.n = n;
     });
     const M = porMov(), P = porPag();
@@ -587,6 +647,11 @@
       body = res.pares.filter((p) => p.estado === "sugerido").map((p) => linhaPar(p, p.diferenca
         ? '<span class="conc-chip amb" title="O nº do cheque é igual mas o valor não: corrija o valor ou a referência na Tesouraria">Valor diferente</span><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>'
         : '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')).join("");
+    } else if (estado.tab === "salarios") {
+      head='<tr><th>Modalidade / estado</th><th>Colaboradores</th><th>Movimentos</th><th>Valor (MT)</th><th>Acção</th></tr>';
+      body=(rhResultado?.grupos||[]).map((g,i)=>'<tr><td>'+esc(g.tipo)+' — por rever</td><td>'+g.salarios.map(x=>esc(x.codigo+" · "+x.nome)).join("<br>")+'</td><td>'+g.movimentos.map(m=>esc(dataPt(m.data)+" · "+m.descricao+" · "+mt(-m.valor))).join("<br>")+'</td><td>'+esc(mt(g.valor))+'</td><td><button type="button" class="btn conc-mini" data-res="gravar-rh" data-k="'+i+'" '+(!escrita()||estado.desactualizado?'disabled':'')+'>Confirmar e gravar</button></td></tr>').join("");
+      body+=(rhResultado?.pendentes||[]).map(x=>'<tr><td>Por justificar</td><td>'+esc(x.codigo+" · "+x.nome)+'</td><td>—</td><td>'+esc(mt(x.salario_liquido))+'</td><td>—</td></tr>').join("");
+      body+=(rhResultado?.gravados||[]).filter(l=>l.ID_Movimento&&l.ID_Documento).map(l=>'<tr><td>Gravado</td><td>'+esc(l.Documento)+'</td><td>'+esc(l.Descritivo_Banco)+'</td><td>'+esc(mt(l.Valor))+'</td><td>Já conciliado</td></tr>').join("");
     } else if (estado.tab === "fechos") {
       head = '<tr><th>Conta / terminal</th><th>Período e movimentos</th><th>Valor bruto</th><th>VD / empresa</th><th>Diferença</th><th>Acção</th></tr>';
       const livres = new Set(res.fechos || []), docs = new Set(res.tesourariaSemPar);
@@ -632,6 +697,7 @@
     const b = e.target.closest("[data-res]"); if (!b || !estado.resultado) return;
     const mov = b.closest("tr").dataset.mov, res = estado.resultado;
     const par = res.pares.find((p) => p.mov === mov);
+    if (b.dataset.res === "gravar-rh") { gravarRH(Number(b.dataset.k),b); return; }
     if (b.dataset.res === "confirmar-fecho") {
       const p = estado.fechoCandidatos?.[Number(b.dataset.k)];
       if (!p || estado.desactualizado || !p.movs.every(id=>(res.fechos || []).includes(id)) || !res.tesourariaSemPar.includes(p.pags[0])) return;
@@ -761,8 +827,9 @@
     const m = porMov().get(mov);
     if (!m?.idBase || !escrita()) { progresso("Para desfazer na base mãe é preciso o endpoint de escrita do Power Automate.", "conc-erro"); return; }
     const todas = conciliacoesBase(), vdIds = new Set(todas.filter(l => l.ID_Movimento === m.idBase && l.Tipo_Documento === "vd").map(l => l.ID_Documento));
-    const alvos = [...new Set([m.idBase, ...todas.filter(l=>l.Tipo_Documento==="vd" && vdIds.has(l.ID_Documento)).map(l=>l.ID_Movimento)])];
-    if (!confirm((alvos.length > 1 ? "Será desfeita toda a VD (" + alvos.length + " fechos). " : "") + "Remover da base mãe a conciliação deste movimento (" + dataPt(m.data) + ", " + mt(Math.abs(m.valor)) + " MT)?")) return;
+    const gruposRH=new Set(todas.filter(l=>l.ID_Movimento===m.idBase&&l.Tipo_Documento==="salario").map(l=>l.ID_Grupo_Salarial));
+    const alvos = [...new Set([m.idBase, ...todas.filter(l=>(l.Tipo_Documento==="vd" && vdIds.has(l.ID_Documento))||(l.Tipo_Documento==="salario"&&gruposRH.has(l.ID_Grupo_Salarial))).map(l=>l.ID_Movimento).filter(Boolean)])];
+    if (!confirm((alvos.length > 1 ?  "Será desfeito todo o grupo (" + alvos.length + " movimentos). " : "") + "Remover da base mãe a conciliação deste movimento (" + dataPt(m.data) + ", " + mt(Math.abs(m.valor)) + " MT)?")) return;
     botao.disabled = true;
     try {
       const r = await ctx().escrever({operacao: "banco.desfazer", id_pedido: crypto.randomUUID(), movimentos: alvos});

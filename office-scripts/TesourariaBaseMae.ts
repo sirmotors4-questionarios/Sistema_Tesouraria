@@ -55,23 +55,23 @@ const TABELAS: Record<string, { folha: string; chave: string; colunas: string[] 
   tbl_RecebimentosBanco: { folha: "BM_RecebimentosBanco", chave: "ID_Ligacao", colunas: ["ID_Ligacao", "ID_Recibo", "Data_Banco", "Valor", "Descritivo_Banco", "Conta", "Utilizador", "Data"] },
   tbl_Extratos: { folha: "BM_Extratos", chave: "ID_Extrato", colunas: ["ID_Extrato", "Nome_Original", "Nome_Padronizado", "Banco", "ID_Conta", "Conta", "Formato", "De", "Ate", "Movimentos_Ficheiro", "Novos", "Ja_Existentes", "Saldo_Inicial", "Saldo_Final", "Estado", "Utilizador", "Data_Importacao", "Id_Pedido"] },
   tbl_MovimentosBancarios: { folha: "BM_Movimentos", chave: "ID_Movimento", colunas: ["ID_Movimento", "ID_Conta", "Banco", "Conta", "Data_Movimento", "Data_Valor", "Referencia", "Descricao", "Debito", "Credito", "Valor", "Saldo", "ID_Extrato", "Data_Importacao"] },
-  tbl_ConciliacaoBancaria: { folha: "BM_Conciliacao", chave: "ID_Conciliacao", colunas: ["ID_Conciliacao", "ID_Movimento", "Tipo_Documento", "ID_Documento", "Documento", "Valor", "Data_Banco", "Valor_Banco", "Descritivo_Banco", "Conta", "Pontos", "Motivos", "Metodo", "Utilizador", "Data_Importacao"] },
+  tbl_ConciliacaoBancaria: { folha: "BM_Conciliacao", chave: "ID_Conciliacao", colunas: ["ID_Conciliacao", "ID_Movimento", "Tipo_Documento", "ID_Documento", "Documento", "Valor", "Data_Banco", "Valor_Banco", "Descritivo_Banco", "Conta", "Pontos", "Motivos", "Metodo", "Utilizador", "Data_Importacao", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Valor_Salario_RH"] },
 };
 const TEXTO = ["ID_Documento", "ID_Recibo", "ID_Liquidacao", "ID_Importacao", "ID_Ligacao", "Empresa", "Tipo_Documento", "Serie", "Documento",
   "Codigo_Cliente", "Cliente", "NUIT", "Moeda", "Estado", "Hash", "Modo_Pagamento", "Referencia", "Conta_Bancaria", "Liquidacoes",
   "Documento_Liquidado", "Tipo", "Ficheiro", "Hash_Ficheiro", "Utilizador", "Descritivo_Banco", "Conta", "Id_Pedido",
   "ID_Extrato", "Nome_Original", "Nome_Padronizado", "Banco", "ID_Conta", "Formato", "ID_Movimento", "Descricao",
-  "ID_Conciliacao", "Tipo_Documento", "Motivos", "Metodo", "Filial", "Motivo", "Estorno", "Tipo_Nome"];
+  "ID_Conciliacao", "Tipo_Documento", "Motivos", "Metodo", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Filial", "Motivo", "Estorno", "Tipo_Nome"];
 const DATAS = ["Data", "Data_Vencimento", "Data_Banco", "De", "Ate", "Data_Movimento", "Data_Valor"];
 const DATA_HORA = ["Data_Importacao"];
 const NUMEROS = ["Numero", "Total", "Valor", "Linhas_Ficheiro", "Novos", "Alterados", "Iguais", "Rejeitados",
   "Movimentos_Ficheiro", "Ja_Existentes", "Saldo_Inicial", "Saldo_Final", "Debito", "Credito", "Saldo", "Valor_Banco", "Pontos",
-  "Total_Mercadoria", "Total_IVA", "Total_Desconto", "Total_Outros", "Impostos", "Sinal", "Valor_Desconto"];
+  "Total_Mercadoria", "Total_IVA", "Total_Desconto", "Total_Outros", "Impostos", "Sinal", "Valor_Desconto", "Valor_Salario_RH"];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const digitos = (v: unknown) => texto(v).replace(/\D/g, "").replace(/^0+/, "");
 const cent = (v: unknown) => Math.round(Number(v) * 100);
 const LIMITE = 1500, LIMITE_MOV = 2500, RESERVA_MS = 150000;
-const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer"];
+const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios"];
 
 function texto(v: unknown): string { return v === null || v === undefined ? "" : String(v).trim(); }
 // "aaaa-mm-dd" (ou data-hora ISO) → número de série do Excel; outros valores ficam como vêm.
@@ -265,6 +265,68 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     return fim("OK", r.novos + " movimento(s) novo(s), " + r.duplicados + " já existiam na base (ignorados)." + (final ? " Extracto registado: " + nome + "." : ""));
   }
 
+  if (r.operacao === "banco.conciliar_salarios") {
+    // Um grupo completo, gravado numa só tabela. Valores RH são um snapshot confirmado pelo operador;
+    // o livro da Tesouraria não tem acesso ao RH para autenticar estes valores independentemente.
+    const ss = p.salarios as Registo[], ms = p.movimentos as unknown[];
+    const empresa = texto(p.empresa), periodo = texto(p.periodo), grupo = texto(p.id_grupo), metodo = texto(p.metodo);
+    if (!grupo || !empresa || !/^\d{4}-(0[1-9]|1[0-2])$/.test(periodo) || !Array.isArray(ss) || !ss.length || ss.length > LIMITE || !Array.isArray(ms) || !ms.length || ms.length > LIMITE)
+      return fim("VALIDACAO", "Grupo, empresa, período, salários e movimentos são obrigatórios.");
+    const ids = new Set<string>(), movIds = new Set(ms.map(v=>texto(v)));
+    const norm = (v: unknown) => texto(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+    let total = 0;
+    for (const x of ss) {
+      const id = texto(x.id_lancamento), v = cent(x.salario_liquido);
+      if (!id || ids.has(id) || norm(x.empresa) !== norm(empresa) || norm(x.estado) !== "finalizado" || !Number.isSafeInteger(v) || v <= 0 || !texto(x.codigo))
+        return fim("VALIDACAO", "Lançamento salarial inválido ou repetido.");
+      ids.add(id); total += v;
+    }
+    if (movIds.size !== ms.length || movIds.has("")) return fim("VALIDACAO", "Movimentos repetidos ou vazios.");
+    const tm = abrir(workbook,"tbl_MovimentosBancarios",false), tc = abrir(workbook,"tbl_ConciliacaoBancaria",true);
+    if (!tm || typeof tm === "string" || !tc || typeof tc === "string") return fim("ESTRUTURA","Movimentos ou conciliações indisponíveis.");
+    const contas = workbook.getTable("tblContas");
+    if (!contas) return fim("ESTRUTURA","Cadastro de contas indisponível.");
+    const cv = contas.getRange().getValues(), ch = cv[0].map(v=>String(v)), ci = ch.indexOf("ID_Conta"), ce = ch.indexOf("Empresa") >= 0 ? ch.indexOf("Empresa") : ch.indexOf("Nome_Empresa");
+    if (ci < 0 || ce < 0) return fim("VALIDACAO","Cadastro de contas sem identificação da empresa.");
+    const contasEmpresa = new Set(cv.slice(1).filter(l=>norm(l[ce])===norm(empresa)).map(l=>texto(l[ci])));
+    const banco = new Map<string,Registo>();
+    corpo(tm).forEach(l=>{const m=objecto(tm.cab,l);if(movIds.has(texto(m.ID_Movimento)))banco.set(texto(m.ID_Movimento),m);});
+    let soma=0;
+    for(const id of movIds){
+      const m=banco.get(id);
+      if(!m || !contasEmpresa.has(texto(m.ID_Conta)) || !Number.isSafeInteger(cent(m.Valor)) || cent(m.Valor)>=0)
+        return fim("VALIDACAO","Movimento inexistente, não debitado ou de outra empresa.");
+      soma-=cent(m.Valor);
+    }
+    if(soma!==total)return fim("VALIDACAO","Total salarial diferente do total dos débitos.");
+    const existentes=corpo(tc).map(l=>objecto(tc.cab,l));
+    const anteriores=existentes.filter(l=>texto(l.ID_Grupo_Salarial)===grupo);
+    if(anteriores.length){
+      const am=new Set(anteriores.map(l=>texto(l.ID_Movimento))), ad=new Set(anteriores.map(l=>texto(l.ID_Documento)));
+      const av=anteriores.reduce((n,l)=>n+cent(l.Valor),0);
+      const anterioresSalarios = new Map<string,number>();
+      anteriores.forEach(l=>anterioresSalarios.set(texto(l.ID_Documento),(anterioresSalarios.get(texto(l.ID_Documento))??0)+cent(l.Valor)));
+      if(am.size===movIds.size&&ad.size===ids.size&&av===total&&Array.from(movIds).every(id=>am.has(id))&&ss.every(x=>anterioresSalarios.get(texto(x.id_lancamento))===cent(x.salario_liquido))&&anteriores.every(l=>texto(l.Tipo_Documento)==="salario"&&norm(l.Empresa_RH)===norm(empresa)&&texto(l.Periodo_RH)===periodo)){
+        r.sucesso=true; r.duplicados=anteriores.length; return fim("OK","Grupo salarial já gravado.");
+      }
+      return fim("CONFLITO","Identificador de grupo já utilizado com outros dados.");
+    }
+    if(existentes.some(l=>movIds.has(texto(l.ID_Movimento))||(texto(l.Tipo_Documento)==="salario"&&ids.has(texto(l.ID_Documento)))))
+      return fim("CONFLITO","Movimento ou lançamento salarial já conciliado. Actualize a base.");
+    // Repartição contabilística determinística em cêntimos; para grupos colectivos não comprova a identidade individual.
+    const novos: Registo[]=[]; let j=0, restante=cent(ss[0].salario_liquido);
+    for(const id of movIds){
+      const m=banco.get(id) as Registo; let saldo=-cent(m.Valor);
+      while(saldo>0){
+        const x=ss[j], v=Math.min(saldo,restante), doc=texto(x.id_lancamento);
+        novos.push({ID_Conciliacao:"salario|"+JSON.stringify([doc,id]),ID_Movimento:id,Tipo_Documento:"salario",ID_Documento:doc,Documento:texto(x.codigo)+" · "+texto(x.nome),Valor:v/100,Data_Banco:m.Data_Movimento,Valor_Banco:m.Valor,Descritivo_Banco:m.Descricao,Conta:m.Conta,Metodo:"salarial confirmado",Motivos:metodo+"; repartição contabilística, não prova individual",ID_Grupo_Salarial:grupo,Empresa_RH:empresa,Periodo_RH:periodo,Codigo_RH:texto(x.codigo),Valor_Salario_RH:cent(x.salario_liquido)/100,Utilizador:texto(p.utilizador),Data_Importacao:new Date().toISOString()});
+        saldo-=v; restante-=v; if(!restante){j++;restante=j<ss.length?cent(ss[j].salario_liquido):0;}
+      }
+    }
+    acrescentar(tc,novos);r.sucesso=true;r.ligacoes=novos.length;r.novos=novos.length;
+    return fim("OK","Grupo salarial gravado.");
+  }
+
   if (r.operacao === "banco.conciliar") {
     const ligs = p.ligacoes as Registo[], agora = new Date().toISOString(), utilizador = texto(p.utilizador);
     if (!Array.isArray(ligs) || !ligs.length || ligs.length > LIMITE) return fim("PEDIDO_INVALIDO", "ligacoes deve ser uma lista (1 a " + LIMITE + ").");
@@ -363,6 +425,9 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     if (typeof tc === "string") return fim("ESTRUTURA", tc);
     if (tc) {
       const [mov, tipos, docs] = colunas(tc, ["ID_Movimento", "Tipo_Documento", "ID_Documento"]);
+      const grupos = coluna(tc,"ID_Grupo_Salarial");
+      const sal = new Set(grupos.filter((g,i)=>g && tipos[i]==="salario" && alvo.has(mov[i])));
+      mov.forEach((m,i)=>{if(tipos[i]==="salario" && sal.has(grupos[i]))alvo.add(m);});
       const vds = new Set(docs.filter((d,i) => tipos[i] === "vd" && alvo.has(mov[i])));
       mov.forEach((m,i) => { if (tipos[i] === "vd" && vds.has(docs[i])) alvo.add(m); });
       const ind = mov.map((k, i) => (alvo.has(k) ? i : -1)).filter((i) => i >= 0);
