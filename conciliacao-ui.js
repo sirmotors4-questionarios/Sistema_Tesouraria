@@ -550,13 +550,42 @@
 
   // RH: sugestões independentes, sem gravação até existir validação na base mãe.
   const rhApi=window.TES_SALARIOS_API, rhCore=window.TES_SALARIOS_CORE;
-  let rhResultado=null, rhVersao=0;
+  let rhResultado=null, rhVersao=0, rhPeriodos=[], rhCatalogoVersao=0;
+  const nomesMesRH=["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
   function limparRH(){rhVersao++;rhResultado=null;$("rh-salary-status").textContent="";if(estado.tab==="salarios")desenharResultado();}
-  $("rh-salary-connect").addEventListener("click",()=>{try{rhApi.configurar($("rh-salary-url").value,$("rh-salary-token").value);$("rh-salary-token").value="";limparRH();$("rh-salary-state").textContent="Configurado nesta sessão; sincronize um período para validar a ligação.";}catch(e){$("rh-salary-state").textContent=e.message;}});
-  function desligarRH(){rhApi.limpar();$("rh-salary-url").value="";$("rh-salary-token").value="";$("rh-salary-state").textContent="RH desligado.";limparRH();}
+  function opcoesRH(id,valores,rotulo,formatar=v=>v){
+    const el=$(id), anterior=el.value;
+    el.replaceChildren(new Option(rotulo,""),...valores.map(v=>new Option(formatar(v),String(v))));
+    if(valores.some(v=>String(v)===anterior))el.value=anterior;
+    else if(valores.length===1)el.value=String(valores[0]);
+    el.disabled=!valores.length;
+  }
+  function filtrosRH(){
+    opcoesRH("rh-salary-company",[...new Set(rhPeriodos.map(p=>p.empresa))].sort((a,b)=>a.localeCompare(b)),"Seleccione empresa");
+    const e=$("rh-salary-company").value;
+    opcoesRH("rh-salary-year",[...new Set(rhPeriodos.filter(p=>p.empresa===e).map(p=>p.ano))].sort((a,b)=>b-a),"Seleccione ano");
+    const a=Number($("rh-salary-year").value);
+    opcoesRH("rh-salary-month",[...new Set(rhPeriodos.filter(p=>p.empresa===e&&p.ano===a).map(p=>p.mes))].sort((a,b)=>a-b),"Seleccione mês",v=>nomesMesRH[v-1]);
+    $("rh-salary-sync").disabled=!e||!a||!$("rh-salary-month").value;
+  }
+  async function carregarCatalogoRH(forcar=false){
+    const v=++rhCatalogoVersao; const status=$("rh-salary-status"), estadoLig=$("rh-salary-state");
+    limparRH(); $("rh-salary-sync").disabled=true; $("rh-salary-refresh").disabled=true;
+    status.textContent=estadoLig.textContent="A consultar empresas e períodos disponíveis no RH…";
+    try{
+      const p=await rhApi.catalogo(forcar); if(v!==rhCatalogoVersao)return;
+      rhPeriodos=p; filtrosRH();
+      estadoLig.textContent="Ligação validada · "+p.length+" períodos empresa/mês disponíveis.";
+      status.textContent=p.length?"Seleccione a empresa, o ano e o mês salarial.":"Não existem períodos finalizados para as empresas autorizadas.";
+    }catch(e){if(v===rhCatalogoVersao){rhPeriodos=[];filtrosRH();status.textContent=estadoLig.textContent=e.message;}}
+    finally{if(v===rhCatalogoVersao)$("rh-salary-refresh").disabled=false;}
+  }
+  $("rh-salary-connect").addEventListener("click",()=>{try{rhApi.configurar($("rh-salary-url").value,$("rh-salary-token").value);$("rh-salary-token").value="";rhPeriodos=[];filtrosRH();carregarCatalogoRH(true);}catch(e){$("rh-salary-state").textContent=e.message;}});
+  function desligarRH(){rhCatalogoVersao++;rhApi.limpar();rhPeriodos=[];filtrosRH();$("rh-salary-refresh").disabled=false;$("rh-salary-url").value="";$("rh-salary-token").value="";$("rh-salary-state").textContent="RH desligado.";limparRH();}
   $("rh-salary-disconnect").addEventListener("click",desligarRH);
   $("disconnect-db").addEventListener("click",desligarRH);
-  for(const id of ["rh-salary-company","rh-salary-year","rh-salary-month","conc-de","conc-ate","conc-conta"])$(id).addEventListener("change",limparRH);
+  for(const id of ["rh-salary-company","rh-salary-year","rh-salary-month"])$(id).addEventListener("change",()=>{limparRH();filtrosRH();});
+  for(const id of ["conc-de","conc-ate","conc-conta"])$(id).addEventListener("change",limparRH);
   async function sincronizarRH(forcar){
     const v=++rhVersao;rhResultado=null;
     const status=$("rh-salary-status"), buttons=[$("rh-salary-sync"),$("rh-salary-refresh")];
@@ -604,7 +633,7 @@
     }catch(e){status.textContent=e.message;b.disabled=false;}
   }
   $("rh-salary-sync").addEventListener("click",()=>sincronizarRH(false));
-  $("rh-salary-refresh").addEventListener("click",()=>sincronizarRH(true));
+  $("rh-salary-refresh").addEventListener("click",async()=>{await carregarCatalogoRH(true);if(!$("rh-salary-sync").disabled)await sincronizarRH(true);});
   function desenharResultado() {
     $("rh-salary-panel").hidden = estado.tab !== "salarios";
     const res = estado.resultado;
