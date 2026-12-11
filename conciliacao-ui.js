@@ -436,23 +436,37 @@
     return {despesasLivres, recibosLivres, jaConciliados: despesas.length - despesasLivres.length + recibos.length - recibosLivres.length, avisos};
   }
   function executar() {
+    try { executarCalculo(); } catch (e) {
+      estado.resultado = null; estado.desactualizado = true;
+      desenharResultado();
+      $("conc-fonte-pag").textContent = "Erro ao conciliar: " + (e?.message || String(e));
+      $("conc-executar").textContent = "Tentar novamente";
+      $("conc-gravar").disabled = true;
+      console.error("Conciliação bancária", e);
+    }
+  }
+  function executarCalculo() {
     const conta = contaSeleccionada(), tol = Math.max(0, Math.min(30, Number($("conc-tol").value) || 0));
     const de = $("conc-de").value, ate = $("conc-ate").value, usaTabela = T("tblPagamentos").length > 0;
+    if (de && ate && de > ate) throw new Error("A data inicial não pode ser posterior à final.");
+    const movimentosPeriodo = estado.movimentos.filter(m => (!de || m.data >= de) && (!ate || m.data <= ate));
+    estado.idsPeriodo = new Set(movimentosPeriodo.map(m => m.id));
+    if (typeof C.separarPendentes !== "function") throw new Error("Versões diferentes do sistema em cache. Recarregue a página com Ctrl+F5.");
     // Já conciliados na base mãe: o movimento e os documentos ficam de fora (cada um só é conciliado uma vez)
     const gravadas = conciliacoesBase(), movConc = new Set(gravadas.map((l) => String(l.ID_Movimento)));
     const docConc = new Set(gravadas.map((l) => String(l.Tipo_Documento) + "|" + String(l.ID_Documento)));
-    estado.gravados = estado.movimentos.filter((m) => m.idBase && movConc.has(m.idBase)).map((m) => m.id);
+    estado.gravados = movimentosPeriodo.filter((m) => m.idBase && movConc.has(m.idBase)).map((m) => m.id);
     // Uma conta: um só grupo. Todas as contas (movimentos da base mãe): um grupo por conta, cada um só com os seus
     // pagamentos e recibos. Um documento sem conta conhecida pode servir a várias contas: só é usado uma vez.
     const grupos = [];
     if (estado.todasContas) {
       const porConta = new Map();
-      for (const m of estado.movimentos) { const k = m.idContaCad || ""; if (!porConta.has(k)) porConta.set(k, []); porConta.get(k).push(m); }
+      for (const m of movimentosPeriodo) { const k = m.idContaCad || ""; if (!porConta.has(k)) porConta.set(k, []); porConta.get(k).push(m); }
       for (const [id, movs] of porConta) {
         const c = contasActivas().find((x) => String(x.ID_Conta) === id);
         grupos.push({conta: c ? contaDoCadastro(c) : null, movs});
       }
-    } else grupos.push({conta, movs: estado.movimentos});
+    } else grupos.push({conta, movs: movimentosPeriodo});
     // vistos: documentos já ligados numa conta (não voltam a ser candidatos); naLista: documentos já listados.
     // docGrupos: contas em que cada documento foi candidato (a associação manual só oferece os da conta do movimento).
     const todosDocs = [], vistos = new Set(), naLista = new Set(), semConta = [], docGrupos = new Map();
@@ -460,7 +474,7 @@
     estado.avisosRecibos = [];
     const pares = [], bancoSemPar = [], tesourariaSemPar = [];
     // Decisões manuais mantêm-se: confirmados saem do cálculo; rejeitados não voltam a ser sugeridos.
-    const confirmadosAntes = estado.confirmados;
+    const confirmadosAntes = estado.confirmados.filter(p => (p.movs || [p.mov]).every(id => estado.idsPeriodo.has(id)));
     const fixosM = new Set([...confirmadosAntes.flatMap((p) => p.movs || [p.mov]), ...estado.gravados]), fixosP = new Set(confirmadosAntes.flatMap((p) => p.pags));
     for (const g of grupos) {
       if (!g.conta) { semConta.push(...g.movs); bancoSemPar.push(...g.movs.filter((m) => !fixosM.has(m.id)).map((m) => m.id)); continue; }
@@ -493,7 +507,7 @@
     const ligadosEmAlgum = new Set(pares.flatMap((p) => p.pags));
     estado.pagamentos = todosDocs; estado.docGrupos = docGrupos;
     estado.docsJaConciliados = jaConciliados;
-    const idsMov = new Set(estado.movimentos.map((m) => m.id)), idsPag = new Set(estado.pagamentos.map((p) => p.id));
+    const idsMov = estado.idsPeriodo, idsPag = new Set(estado.pagamentos.map((p) => p.id));
     estado.confirmados = confirmadosAntes.filter((p) => (p.movs || [p.mov]).every(id => idsMov.has(id)) && p.pags.every((id) => idsPag.has(id)));
     const aceites = pares.filter((p) => !p.pags.some((id) => estado.rejeitados.has(p.mov + "|" + id)));
     const recusados = pares.filter((p) => !aceites.includes(p));
@@ -509,16 +523,24 @@
     estado.fechoCandidatos = C.candidatosFechos(estado.resultado.fechos.map(id => Mx.get(id)).filter(Boolean), todosDocs.filter(p => p.tipo === "vd" && estado.resultado.tesourariaSemPar.includes(p.id)), {toleranciaDias:tol}).filter(p => !estado.todasContas || p.movs.every(id => docGrupos.get(p.pags[0])?.has(Mx.get(id)?.idContaCad)));
     estado.desactualizado = false;
     $("conc-executar").textContent = "Conciliar";
-    const nDesp = todosDocs.filter((p) => p.tipo !== "recibo").length, nRec = todosDocs.length - nDesp;
-    $("conc-fonte-pag").textContent = (usaTabela ? "Fonte: tblPagamentos. " : "Fonte: despachos (a consulta não devolveu tblPagamentos). ") + nDesp + " pagamento(s) da Tesouraria e " + nRec + " recibo(s) por ligar no período" +
+    const nDesp = todosDocs.filter(p => p.tipo !== "recibo" && p.tipo !== "vd").length, nRec = todosDocs.filter(p=>p.tipo==="recibo").length, nVD = todosDocs.filter(p=>p.tipo==="vd").length;
+    $("conc-fonte-pag").textContent = (usaTabela ? "Fonte: tblPagamentos. " : "Fonte: despachos (a consulta não devolveu tblPagamentos). ") + nDesp + " pagamento(s) da Tesouraria e " + nRec + " recibo(s) e " + nVD + " VD por ligar no período · " + movimentosPeriodo.length + " movimento(s) analisado(s)" +
       (estado.todasContas ? " · todas as contas (" + grupos.filter((g) => g.conta).length + ", cada uma com os seus documentos)" : conta.texto ? " · " + conta.texto : conta.numero ? " · conta " + conta.numero : " · todas as contas") + "." +
       (semConta.length ? " " + semConta.length + " movimento(s) sem conta no cadastro ficaram por conciliar (indique o ID_Conta do extracto)." : "") +
       (estado.gravados.length || estado.docsJaConciliados ? " Já conciliados na base mãe: " + estado.gravados.length + " movimento(s), " + estado.docsJaConciliados + " documento(s)." : "") +
       (T("tbl_recebimentos").length ? "" : " Recibos só do PRIMAVERA: a consulta não devolveu a tbl_recebimentos da Tesouraria.") +
       (estado.avisosRecibos.length ? " Recibos a corrigir na Tesouraria (texto diferente das colunas): " + estado.avisosRecibos.slice(0, 5).join("; ") + (estado.avisosRecibos.length > 5 ? "…" : "") + "." : "");
     desenharResultado();
+    $("conc-gravar").disabled = false;
+    $("conc-fonte-pag").textContent += " · Actualizado às " + new Date().toLocaleTimeString("pt-MZ");
   }
-  $("conc-executar").addEventListener("click", executar);
+  $("conc-executar").addEventListener("click", () => {
+    const b = $("conc-executar"); if (b.disabled) return;
+    b.disabled = true; b.textContent = "A conciliar…";
+    $("conc-fonte-pag").textContent = "A recalcular os movimentos e documentos do período…";
+    setTimeout(() => { try { executar(); } finally { b.disabled = false; } }, 25);
+  });
+  for (const id of ["conc-de","conc-ate","conc-tol"]) $(id).addEventListener("change", invalidar);
 
   const porMov = () => new Map(estado.movimentos.map((m) => [m.id, m]));
   // Com todas as contas, cada linha diz de que conta é o movimento.
@@ -527,7 +549,7 @@
   function desenharResultado() {
     const res = estado.resultado;
     if (!res) { $("conc-resumo").innerHTML = ""; $("conc-res-head").innerHTML = ""; $("conc-res-body").innerHTML = '<tr><td class="empty">Clique em «Conciliar» para comparar o extracto com as saídas da Tesouraria.</td></tr>'; return; }
-    const gravados = new Set(estado.gravados), disponiveis = estado.movimentos.filter((m) => !gravados.has(m.id));
+    const gravados = new Set(estado.gravados), disponiveis = estado.movimentos.filter((m) => (!estado.idsPeriodo || estado.idsPeriodo.has(m.id)) && !gravados.has(m.id));
     const s = C.resumo(disponiveis, estado.pagamentos, res);
     $("conc-resumo").innerHTML = [
       ["Conciliado", s.conciliados + " de " + (s.movimentos - s.encargos) + " movimentos", s.percentagem + "% · " + mt(s.valorConciliado) + " MT" + (s.encargos ? " · sem os encargos bancários" : "")],
@@ -690,7 +712,7 @@
   function linhasRelatorio() {
     if (!estado.resultado) { progresso("Concilie antes de exportar.", "conc-erro"); return null; }
     if (estado.desactualizado) { progresso("Os movimentos mudaram desde a última conciliação: clique em «Conciliar novamente» antes de exportar.", "conc-erro"); return null; }
-    return C.relatorio(estado.movimentos, estado.pagamentos, estado.resultado);
+    return C.relatorio(estado.movimentos.filter(m => !estado.idsPeriodo || estado.idsPeriodo.has(m.id)), estado.pagamentos, estado.resultado);
   }
   // Correspondências conciliadas (automáticas, confirmadas e manuais) → base mãe, pelo Power Automate (banco.conciliar).
   async function gravarConciliacao() {
