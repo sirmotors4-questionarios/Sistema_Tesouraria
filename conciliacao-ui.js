@@ -580,10 +580,36 @@
     }catch(e){if(v===rhCatalogoVersao){rhPeriodos=[];filtrosRH();status.textContent=estadoLig.textContent=e.message;}}
     finally{if(v===rhCatalogoVersao){rhCatalogoOcupado=false;$("rh-salary-refresh").disabled=false;}}
   }
-  $("rh-salary-connect").addEventListener("click",async()=>{const b=$("rh-salary-connect");b.disabled=true;const v=++rhCatalogoVersao;rhCatalogoCarregado=false;rhCatalogoOcupado=false;try{rhApi.configurar($("rh-salary-url").value,$("rh-salary-token").value);$("rh-salary-token").value="";rhPeriodos=[];limparRH();filtrosRH();$("rh-salary-state").textContent="A testar ligação RH…";await rhApi.testar();if(v!==rhCatalogoVersao)return;$("rh-salary-state").textContent="Ligação RH validada. Abra Salários para carregar os períodos.";if(estado.tab==="salarios")await carregarCatalogoRH(true);}catch(e){if(v===rhCatalogoVersao){$("rh-salary-state").textContent=e.message;$("rh-salary-status").textContent=e.message;}}finally{b.disabled=false;}});
-  function desligarRH(){rhCatalogoVersao++;rhCatalogoCarregado=false;rhCatalogoOcupado=false;rhApi.limpar();rhPeriodos=[];filtrosRH();$("rh-salary-refresh").disabled=false;$("rh-salary-url").value="";$("rh-salary-token").value="";$("rh-salary-state").textContent="RH desligado.";limparRH();}
+  const RH_URL_KEY="tes.rh.endpoint.v1";
+  function guardarEnderecoRH(u){try{localStorage.setItem(RH_URL_KEY,u);return true;}catch{return false;}}
+  function apagarEnderecoRH(){try{localStorage.removeItem(RH_URL_KEY);}catch{}}
+  function lerEnderecoRH(){try{return localStorage.getItem(RH_URL_KEY)||"";}catch{return "";}}
+  $("rh-salary-connect").addEventListener("click",async()=>{
+    const b=$("rh-salary-connect"),u=$("rh-salary-url").value.trim(),t=$("rh-salary-token").value;
+    b.disabled=true;const v=++rhCatalogoVersao;rhCatalogoCarregado=false;rhCatalogoOcupado=false;
+    try{
+      rhApi.configurar(u,t);$("rh-salary-token").value="";rhPeriodos=[];limparRH();filtrosRH();
+      $("rh-salary-state").textContent="A testar ligação RH…";await rhApi.testar();if(v!==rhCatalogoVersao)return;
+      const saved=guardarEnderecoRH(u);
+      $("rh-salary-state").textContent="Ligação RH validada. "+(saved?"Endereço guardado neste navegador. ":"Não foi possível guardar o endereço. ")+"Abra Salários para carregar os períodos.";
+      if(estado.tab==="salarios")await carregarCatalogoRH(true);
+    }catch(e){if(v===rhCatalogoVersao){rhApi.limpar();rhPeriodos=[];filtrosRH();$("rh-salary-state").textContent=e.message;$("rh-salary-status").textContent=e.message;}}
+    finally{b.disabled=false;}
+  });
+  function desligarRH(){rhCatalogoVersao++;rhCatalogoCarregado=false;rhCatalogoOcupado=false;rhApi.limpar();rhPeriodos=[];filtrosRH();$("rh-salary-refresh").disabled=false;$("rh-salary-url").value="";$("rh-salary-token").value="";$("rh-salary-state").textContent="RH desligado. Endereço removido deste navegador.";apagarEnderecoRH();limparRH();}
   $("rh-salary-disconnect").addEventListener("click",desligarRH);
   $("disconnect-db").addEventListener("click",desligarRH);
+  // Restore only the endpoint; never persist Entra tokens or payroll data.
+  const enderecoRHGuardado=lerEnderecoRH();
+  if(enderecoRHGuardado){
+    $("rh-salary-url").value=enderecoRHGuardado;
+    try{
+      rhApi.configurar(enderecoRHGuardado,"");
+      $("rh-salary-state").textContent="Endereço RH recuperado. A ligação será verificada ao abrir Salários ou ao configurar RH.";
+    }catch{
+      $("rh-salary-state").textContent="Endereço RH recuperado. Introduza o token autorizado e configure a ligação.";
+    }
+  }
   for(const id of ["rh-salary-company","rh-salary-year","rh-salary-month"])$(id).addEventListener("change",()=>{limparRH();filtrosRH();});
   for(const id of ["conc-de","conc-ate","conc-conta"])$(id).addEventListener("change",limparRH);
   async function sincronizarRH(forcar){
