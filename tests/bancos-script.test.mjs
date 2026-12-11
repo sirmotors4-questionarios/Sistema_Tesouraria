@@ -241,3 +241,22 @@ test("base.consultar devolve a tblContas e a tbl_recebimentos do livro (só leit
   assert.deepEqual(tabs.find((t) => t.tabela === "tblContas").linhas, [["C1", "BCI", "BCI - Tesouraria", "0000000001"]]);
   assert.deepEqual(tabs.find((t) => t.tabela === "tbl_recebimentos").colunas.slice(2, 5), ["Tipo Doc Recibo", "Ano Recibo", "Nr Recibo"]);
 });
+
+
+test("VD agrupa fechos reais da base, rejeita soma errada, repetição parcial e desfaz o grupo", () => {
+  const w = livro();
+  const ms = [{data:"2026-03-02",descricao:"Fecho TPA Loc. 0000228176",valor:100},{data:"2026-03-03",descricao:"Fecho TPA Loc. 0000228176",valor:200}];
+  assert.equal(chamar(w,pedidoExtrato(ms,HASH_A)).sucesso,true);
+  const venda = {ID_Documento:"SIR|VD|2026|1",Empresa:"SIR",Tipo_Documento:"VD",Documento:"VD 2026/1",Data:"2026-03-03",Total:300};
+  const imp = chamar(w,{operacao:"base.importar",tipo:"faturas",linhas:[venda],importacao:{ID_Importacao:"VD1"}});
+  assert.equal(imp.sucesso,true,imp.mensagem);
+  const rows = w.ler("tbl_MovimentosBancarios");
+  const ligacoes = rows.map(m=>lig(m.ID_Movimento,"vd",venda.ID_Documento,m.Valor,m.Valor));
+  const p = {operacao:"banco.conciliar",ligacoes};
+  assert.equal(chamar(w,{...p,ligacoes:ligacoes.slice(0,1)}).sucesso,false);
+  const r = chamar(w,p); assert.equal(r.sucesso,true,r.mensagem);
+  assert.equal(r.novos,2);
+  assert.equal(chamar(w,p).novos,0);
+  assert.equal(w.ler("tbl_ConciliacaoBancaria").reduce((n,x)=>n+x.Valor,0),300);
+  assert.equal(chamar(w,{operacao:"banco.desfazer",movimentos:[rows[0].ID_Movimento]}).ligacoes,2);
+});
