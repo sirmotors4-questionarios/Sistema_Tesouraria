@@ -930,6 +930,22 @@
     return out;
   }
 
+  // Três listas mutuamente exclusivas de movimentos ainda por tratar.
+  function separarPendentes(movimentos, ids, naoEncargos = new Set()) {
+    const porId = new Map(movimentos.map(m => [m.id,m]));
+    const bancoSemPar = [], fechos = [], encargos = [];
+    for (const id of new Set(ids)) {
+      const m = porId.get(id);
+      if (!m) continue;
+      delete m.encargo;
+      const e = !naoEncargos.has(id) && encargoBancario(m);
+      if (e) { m.encargo = e; encargos.push(id); }
+      else if (fechoTPA(m)) fechos.push(id);
+      else bancoSemPar.push(id);
+    }
+    return {bancoSemPar, fechos, encargos};
+  }
+
   function resumo(movimentos, pagamentos, resultado) {
     const porId = new Map(movimentos.map((m) => [m.id, m]));
     const confirmados = resultado.pares.filter((p) => p.estado === "automatico" || p.estado === "confirmado");
@@ -942,6 +958,7 @@
       valorConciliado: somaMov(confirmados.flatMap((p) => p.movs || [p.mov])),
       valorDebitos: debitos.reduce((s, m) => s - m.valor, 0),
       bancoSemPar: resultado.bancoSemPar.length, valorBancoSemPar: somaMov(resultado.bancoSemPar),
+      fechos: (resultado.fechos || []).length, valorFechos: somaMov(resultado.fechos || []),
       tesourariaSemPar: resultado.tesourariaSemPar.length,
       valorTesourariaSemPar: resultado.tesourariaSemPar.reduce((s, id) => s + (pagPorId.get(id)?.valor || 0), 0),
       // Encargos bancários não entram na percentagem: não há documento para conciliar
@@ -954,7 +971,7 @@
   function relatorio(movimentos, pagamentos, resultado) {
     const porMov = new Map(), porPag = new Map(pagamentos.map((p) => [p.id, p]));
     for (const p of resultado.pares) for (const id of p.movs || [p.mov]) porMov.set(id, p);
-    const encargos = new Set(resultado.encargos || []);
+    const encargos = new Set(resultado.encargos || []), fechos = new Set(resultado.fechos || []);
     // Conciliação de várias contas de uma vez: cada linha leva a conta (só quando os movimentos a trazem).
     const comConta = movimentos.some((m) => m.contaTexto);
     const linhas = movimentos.map((m) => {
@@ -964,7 +981,7 @@
         ...(comConta ? {"Conta": m.contaTexto || ""} : {}),
         "Data banco": m.data, "Descritivo banco": m.descricao, "Referência banco": m.referencia,
         "Débito": m.valor < 0 ? -m.valor : "", "Crédito": m.valor > 0 ? m.valor : "", "Saldo": m.saldo ?? "",
-        "Estado": encargos.has(m.id) ? "Encargo bancário (não conciliável)" : !par ? (m.valor > 0 ? "Crédito sem contrapartida" : "Sem correspondência") : par.estado === "sugerido" ? "Sugerido (por confirmar)" : "Conciliado",
+        "Estado": encargos.has(m.id) ? "Encargo bancário (não conciliável)" : fechos.has(m.id) ? "Fecho TPA por justificar (VD)" : !par ? (m.valor > 0 ? "Crédito sem contrapartida" : "Sem correspondência") : par.estado === "sugerido" ? "Sugerido (por confirmar)" : "Conciliado",
         ...(encargos.size ? {"Encargo": encargos.has(m.id) ? (() => { const e = m.encargo || encargoBancario(m); return e ? e.grupo + " · " + e.categoria : ""; })() : ""} : {}),
         "Tipo": par?.tipo || "", "Pontuação": par?.pontos ?? "", "Motivos": par ? par.motivos.join("; ") : "",
         "Requisição": pags.map((p) => p.requisicao).join(" + "), "Nº Despacho": pags.map((p) => p.despacho).join(" + "),
@@ -1000,5 +1017,5 @@
     textoParaMovimentos, validar, pontuar, conciliar, pagamentosParaConciliar, resumo, relatorio, csv, formatar, CAMPOS,
     idsMovimentos, nomePadronizado, contaDoFicheiro, mesmaConta, movimentosParaBase, movimentosDaBase, pagamentosDaTabela,
     codigoRecibo, reciboDasColunas, chaveRecibo, familiaRecibo, reciboNoTexto, numeroDaConta, contasComMesmoNumero,
-    encargoBancario, agruparEncargos, fechoTPA, terminalFecho, candidatosFechos});
+    encargoBancario, agruparEncargos, fechoTPA, terminalFecho, candidatosFechos, separarPendentes});
 });
