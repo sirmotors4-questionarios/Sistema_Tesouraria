@@ -647,6 +647,7 @@
   let associarMov = null;
   function abrirAssociar(mov) {
     const m = porMov().get(mov); if (!m) return;
+    if (C.fechoTPA(m)) { estado.tab = "fechos"; desenharResultado(); return; }
     associarMov = m;
     $("conc-assoc-mov").textContent = dataPt(m.data) + " · " + m.descricao + " · " + mt(Math.abs(m.valor)) + " MT" + (m.valor > 0 ? " (entrada: associar a recibos)" : "");
     $("conc-assoc-filtro").value = "";
@@ -657,7 +658,7 @@
     const P = porPag(), alvo = Math.abs(associarMov.valor), f = $("conc-assoc-filtro").value.trim().toLowerCase();
     const marcados = new Set([...document.querySelectorAll("#conc-assoc-lista input:checked")].map((i) => i.value));
     const credito = associarMov.valor > 0;
-    const livres = estado.resultado.tesourariaSemPar.map((id) => P.get(id)).filter((p) => p && (p.tipo === "recibo") === credito)
+    const livres = estado.resultado.tesourariaSemPar.map((id) => P.get(id)).filter((p) => p && p.tipo !== "vd" && (p.tipo === "recibo") === credito)
       .filter((p) => !estado.todasContas || !!estado.docGrupos?.get(p.id)?.has(associarMov.idContaCad)) // só documentos da conta do movimento
       .filter((p) => !f || [p.requisicao, p.fornecedor, p.despacho, p.referencia, mt(p.valor), String(p.valor)].join(" ").toLowerCase().includes(f))
       .sort((a, b) => Math.abs(a.valor - alvo) - Math.abs(b.valor - alvo));
