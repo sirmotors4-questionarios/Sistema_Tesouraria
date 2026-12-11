@@ -351,3 +351,13 @@ test("Fechos TPA: soma exacta de vários créditos, sem comissões nem mistura d
   assert.equal(C.resumo(movs,[vd],res).valorConciliado,300);
   assert.deepEqual(C.relatorio(movs,[vd],res).slice(0,2).map(x=>x["Valor Tesouraria"]),[100,200]);
 });
+
+
+test("Pendentes: fechos e encargos não contam no banco sem correspondência", () => {
+  const movs = [{id:"f",valor:100,descricao:"Fecho TPA"},{id:"e",valor:-5,descricao:"Comissão-Fecho TPA"},{id:"b",valor:-20,descricao:"Pagamento fornecedor"}];
+  const r = C.separarPendentes(movs,["f","e","b","f"]);
+  assert.deepEqual(r,{bancoSemPar:["b"],fechos:["f"],encargos:["e"]});
+  const s = C.resumo(movs,[],{...r,pares:[],tesourariaSemPar:[]});
+  assert.equal(s.bancoSemPar,1); assert.equal(s.valorBancoSemPar,20); assert.equal(s.fechos,1); assert.equal(s.valorFechos,100); assert.equal(s.encargos,1);
+  assert.deepEqual(C.separarPendentes(movs,["f","e","b"],new Set(["e"])),{bancoSemPar:["e","b"],fechos:["f"],encargos:[]});
+});
