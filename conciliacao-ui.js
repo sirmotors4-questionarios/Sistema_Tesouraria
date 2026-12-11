@@ -504,15 +504,9 @@
     };
     // Encargos bancários (comissões, imposto de selo, IRPC, juros) sem correspondência: não conciliáveis, agrupados à parte.
     // «Não é encargo» devolve o movimento à lista «Banco sem correspondência» e a decisão mantém-se ao conciliar de novo.
-    const Mx = porMov(), encargos = [];
-    estado.resultado.bancoSemPar = estado.resultado.bancoSemPar.filter((id) => {
-      const m = Mx.get(id), e = m && !estado.naoEncargos.has(id) ? C.encargoBancario(m) : null;
-      if (m) delete m.encargo;
-      if (!e) return true;
-      m.encargo = e; encargos.push(id); return false;
-    });
-    estado.resultado.encargos = encargos;
-    estado.fechoCandidatos = C.candidatosFechos(estado.resultado.bancoSemPar.map(id => Mx.get(id)).filter(Boolean), todosDocs.filter(p => p.tipo === "vd" && estado.resultado.tesourariaSemPar.includes(p.id)), {toleranciaDias:tol}).filter(p => !estado.todasContas || p.movs.every(id => docGrupos.get(p.pags[0])?.has(Mx.get(id)?.idContaCad)));
+    const Mx = porMov();
+    Object.assign(estado.resultado, C.separarPendentes(estado.movimentos, estado.resultado.bancoSemPar, estado.naoEncargos));
+    estado.fechoCandidatos = C.candidatosFechos(estado.resultado.fechos.map(id => Mx.get(id)).filter(Boolean), todosDocs.filter(p => p.tipo === "vd" && estado.resultado.tesourariaSemPar.includes(p.id)), {toleranciaDias:tol}).filter(p => !estado.todasContas || p.movs.every(id => docGrupos.get(p.pags[0])?.has(Mx.get(id)?.idContaCad)));
     estado.desactualizado = false;
     $("conc-executar").textContent = "Conciliar";
     const nDesp = todosDocs.filter((p) => p.tipo !== "recibo").length, nRec = todosDocs.length - nDesp;
@@ -538,13 +532,15 @@
     $("conc-resumo").innerHTML = [
       ["Conciliado", s.conciliados + " de " + (s.movimentos - s.encargos) + " movimentos", s.percentagem + "% · " + mt(s.valorConciliado) + " MT" + (s.encargos ? " · sem os encargos bancários" : "")],
       ["Por confirmar", String(s.sugeridos), "sugestões a rever"],
-      ["Banco sem correspondência", String(s.bancoSemPar), mt(s.valorBancoSemPar) + " MT" + (s.encargos ? " · mais " + s.encargos + " encargos bancários (" + mt(Math.abs(s.valorEncargos)) + " MT)" : "")],
+      ["Banco sem correspondência", String(s.bancoSemPar), mt(s.valorBancoSemPar) + " MT"],
+      ["Fechos TPA / VD", String(s.fechos), mt(s.valorFechos) + " MT por justificar"],
+      ["Encargos bancários", String(s.encargos), mt(s.valorEncargos) + " MT (saldo líquido)"],
       ["Tesouraria sem correspondência", String(s.tesourariaSemPar), mt(s.valorTesourariaSemPar) + " MT sem movimento"],
     ].map(([t, v, d]) => '<div class="metric"><small>' + esc(t) + "</small><strong>" + esc(v) + "</strong><span>" + esc(d) + "</span></div>").join("") +
       (estado.desactualizado ? '<p class="conc-aviso">Os movimentos ou a conta mudaram. Clique em «Conciliar novamente».</p>' : "");
     document.querySelectorAll("[data-conc-tab]").forEach((b) => {
       b.classList.toggle("active", b.dataset.concTab === estado.tab);
-      const n = {conciliados: s.conciliados, sugeridos: s.sugeridos, banco: s.bancoSemPar, encargos: s.encargos, tesouraria: s.tesourariaSemPar, gravados: estado.gravados.length, fechos: res.bancoSemPar.filter(id => C.fechoTPA(porMov().get(id))).length}[b.dataset.concTab];
+      const n = {conciliados: s.conciliados, sugeridos: s.sugeridos, banco: s.bancoSemPar, encargos: s.encargos, tesouraria: s.tesourariaSemPar, gravados: estado.gravados.length, fechos: s.fechos}[b.dataset.concTab];
       b.dataset.n = n;
     });
     const M = porMov(), P = porPag();
@@ -571,13 +567,13 @@
         : '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')).join("");
     } else if (estado.tab === "fechos") {
       head = '<tr><th>Conta / terminal</th><th>Período e movimentos</th><th>Valor bruto</th><th>VD / empresa</th><th>Diferença</th><th>Acção</th></tr>';
-      const livres = new Set(res.bancoSemPar), docs = new Set(res.tesourariaSemPar);
+      const livres = new Set(res.fechos || []), docs = new Set(res.tesourariaSemPar);
       const candidatos = (estado.fechoCandidatos || []).filter(p => p.movs.every(id => livres.has(id)) && docs.has(p.pags[0]));
       body = candidatos.map(p => {
         const ms = p.movs.map(id => M.get(id)), vd = P.get(p.pags[0]);
         return '<tr><td>'+esc(ms[0].contaTexto || ms[0].conta || contaSeleccionada().texto)+' / '+esc(p.terminal || "não indicado")+'</td><td>'+esc(ms.map(m=>dataPt(m.data)+" · "+m.descricao+" · "+mt(m.valor)).join("; "))+'</td><td>'+esc(mt(vd.valor))+'</td><td>'+esc(vd.requisicao+" · "+vd.empresa)+'</td><td>0,00</td><td><button class="btn btn-primary conc-mini" type="button" data-res="confirmar-fecho" data-k="'+(estado.fechoCandidatos.indexOf(p))+'">Confirmar VD</button></td></tr>';
       }).join("");
-      body += res.bancoSemPar.map(id=>M.get(id)).filter(C.fechoTPA).map(m=>'<tr><td>'+esc(m.contaTexto || m.conta || contaSeleccionada().texto)+'</td><td>'+esc(dataPt(m.data)+" · "+m.descricao)+'</td><td>'+esc(mt(m.valor))+'</td><td colspan="3">Fecho por justificar</td></tr>').join("");
+      body += (res.fechos || []).map(id=>M.get(id)).filter(C.fechoTPA).map(m=>'<tr><td>'+esc(m.contaTexto || m.conta || contaSeleccionada().texto)+'</td><td>'+esc(dataPt(m.data)+" · "+m.descricao)+'</td><td>'+esc(mt(m.valor))+'</td><td colspan="3">Fecho por justificar</td></tr>').join("");
     } else if (estado.tab === "banco") {
       const temRecibos = estado.pagamentos.some((p) => p.tipo === "recibo");
       head = '<tr><th>Data</th><th>Descritivo</th><th>Referência</th><th class="num">Débito</th><th class="num">Crédito</th><th></th></tr>';
@@ -616,10 +612,10 @@
     const par = res.pares.find((p) => p.mov === mov);
     if (b.dataset.res === "confirmar-fecho") {
       const p = estado.fechoCandidatos?.[Number(b.dataset.k)];
-      if (!p || estado.desactualizado || !p.movs.every(id=>res.bancoSemPar.includes(id)) || !res.tesourariaSemPar.includes(p.pags[0])) return;
+      if (!p || estado.desactualizado || !p.movs.every(id=>(res.fechos || []).includes(id)) || !res.tesourariaSemPar.includes(p.pags[0])) return;
       if (!confirm("Confirma que a VD corresponde a todos os fechos, à empresa, conta e terminal indicados?")) return;
       p.estado = "confirmado"; res.pares.push(p); estado.confirmados.push(p);
-      res.bancoSemPar = res.bancoSemPar.filter(id => !p.movs.includes(id));
+      res.fechos = res.fechos.filter(id => !p.movs.includes(id));
       res.tesourariaSemPar = res.tesourariaSemPar.filter(id => !p.pags.includes(id));
     } else if (b.dataset.res === "confirmar" && par && !par.diferenca) {
       par.estado = "confirmado"; estado.confirmados.push(par);
@@ -627,7 +623,7 @@
       res.pares = res.pares.filter((p) => p !== par);
       estado.confirmados = estado.confirmados.filter((p) => p.mov !== mov);
       if (b.dataset.res === "rejeitar" || par.estado === "automatico") par.pags.forEach((id) => estado.rejeitados.add(mov + "|" + id));
-      res.bancoSemPar.push(...(par.movs || [mov])); res.tesourariaSemPar.push(...par.pags);
+      Object.assign(res, C.separarPendentes(estado.movimentos, [...res.bancoSemPar, ...(res.fechos || []), ...(res.encargos || []), ...(par.movs || [mov])], estado.naoEncargos)); res.tesourariaSemPar.push(...par.pags);
     } else if (b.dataset.res === "associar") { abrirAssociar(mov); return; }
     else if (b.dataset.res === "enc-ver") { const k = b.dataset.k; if (estado.encAberto.has(k)) estado.encAberto.delete(k); else estado.encAberto.add(k); }
     else if (b.dataset.res === "nao-encargo") {
