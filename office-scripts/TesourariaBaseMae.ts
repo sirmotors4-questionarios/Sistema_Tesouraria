@@ -272,11 +272,11 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     ligs.forEach((l, i) => {
       const onde = "ligação " + (i + 1) + ": ", tipo = texto(l?.Tipo_Documento);
       if (!texto(l?.ID_Movimento)) r.erros.push(onde + "ID_Movimento em falta");
-      if (tipo !== "pagamento" && tipo !== "despesa" && tipo !== "recibo") r.erros.push(onde + "Tipo_Documento deve ser pagamento, despesa ou recibo");
+      if (tipo !== "pagamento" && tipo !== "despesa" && tipo !== "recibo" && tipo !== "vd") r.erros.push(onde + "Tipo_Documento deve ser pagamento, despesa, recibo ou vd");
       if (!texto(l?.ID_Documento)) r.erros.push(onde + "ID_Documento em falta");
       if (!isFinite(Number(l?.Valor)) || Number(l?.Valor) <= 0 || !isFinite(Number(l?.Valor_Banco))) r.erros.push(onde + "valores inválidos");
       for (const c of Object.keys(l ?? {})) if (TABELAS.tbl_ConciliacaoBancaria.colunas.indexOf(c) < 0) r.erros.push("coluna desconhecida: " + c);
-      const d = tipo + "|" + texto(l?.ID_Documento);
+      const d = tipo + "|" + texto(l?.ID_Documento) + (tipo === "vd" ? "@" + texto(l?.ID_Movimento) : "");
       if (docs.has(d)) r.erros.push("documento repetido no pedido: " + texto(l?.ID_Documento));
       docs.add(d);
       const k = texto(l?.ID_Movimento);
@@ -294,12 +294,48 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     if (faltam.length) return fim("MOVIMENTO_INEXISTENTE", faltam.length + " movimento(s) não estão na base mãe (ex.: " + faltam[0] + "). Grave primeiro o extracto.");
     const tc = abrir(workbook, "tbl_ConciliacaoBancaria", true);
     if (typeof tc === "string" || !tc) return fim("ESTRUTURA", String(tc));
+    // VD: cada movimento recebe apenas a sua parcela; o conjunto inteiro é validado contra a venda real.
+    const vdGrupos = new Map<string, Registo[]>();
+    for (const l of ligs) if (texto(l.Tipo_Documento) === "vd") {
+      const id = texto(l.ID_Documento);
+      vdGrupos.set(id, (vdGrupos.get(id) ?? []).concat([l]));
+    }
+    if (vdGrupos.size) {
+      const tf = abrir(workbook, "tbl_Faturas", false);
+      if (typeof tf === "string" || !tf || !tm) return fim("ESTRUTURA", "VD ou movimentos não disponíveis.");
+      const vendas = new Map<string, Registo>();
+      corpo(tf).forEach(l => { const o = objecto(tf.cab,l); vendas.set(texto(o.ID_Documento),o); });
+      const banco = new Map<string, Registo>();
+      corpo(tm).forEach(l => { const o = objecto(tm.cab,l); banco.set(texto(o.ID_Movimento),o); });
+      vdGrupos.forEach((ls,id) => {
+        const v = vendas.get(id), soma = ls.reduce((n,l) => n + cent(l.Valor),0);
+        if (!v || !/^VD(S)?$/i.test(texto(v.Tipo_Documento)) || /anulad|cancel|estornad/i.test(texto(v.Estado)) || cent(v.Total) !== soma)
+          r.erros.push("VD inválida ou soma diferente do total: " + id);
+        const contas = new Set<string>(), terminais = new Set<string>();
+        for (const l of ls) {
+          const m = banco.get(texto(l.ID_Movimento));
+          const desc = texto(m?.Descricao).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+          if (!m || cent(m.Valor) <= 0 || cent(m.Valor) !== cent(l.Valor) || cent(m.Valor) !== cent(l.Valor_Banco) ||
+            !/\bfecho\b/.test(desc) || /comis|\btsc\b|\birpc\b|selo|juros?|estorno|devolucao|regularizacao/.test(desc) ||
+            porMov.get(texto(l.ID_Movimento))?.length !== 1) r.erros.push("Fecho inválido: " + texto(l.ID_Movimento));
+          if (m) { contas.add(texto(m.ID_Conta) || texto(m.Banco) + "|" + texto(m.Conta)); terminais.add(desc.match(/(?:loc\.?|terminal|tpa)\s*[:#.-]?\s*(\d{4,})\b/)?.[1] || ""); }
+        }
+        if (contas.size !== 1 || terminais.size !== 1) r.erros.push("VD com fechos de contas ou terminais diferentes: " + id);
+      });
+      if (r.erros.length) return fim("VALIDACAO", r.erros.slice(0,5).join("; "));
+    }
     const [ids, movCol] = colunas(tc, ["ID_Conciliacao", "ID_Movimento"]); // colunas vizinhas: uma leitura
     const docParaMov = new Map<string, string>(), movParaDocs = new Map<string, string[]>();
     ids.forEach((id, i) => { if (!id) return; docParaMov.set(id, movCol[i]); movParaDocs.set(movCol[i], (movParaDocs.get(movCol[i]) ?? []).concat([id])); });
+    const [tiposExist, docsExist] = colunas(tc, ["Tipo_Documento", "ID_Documento"]);
+    vdGrupos.forEach((ls,id) => {
+      const atuais = movCol.filter((m,i) => tiposExist[i] === "vd" && docsExist[i] === id);
+      const pedidos = ls.map(l => texto(l.ID_Movimento));
+      if (atuais.length && (atuais.length !== pedidos.length || atuais.some(m => pedidos.indexOf(m) < 0))) r.erros.push("VD_JA_CONCILIADA: " + id);
+    });
     const novos: Registo[] = [];
     porMov.forEach((ls, mov) => {
-      const pedidos = ls.map((l) => texto(l.Tipo_Documento) + "|" + texto(l.ID_Documento));
+      const pedidos = ls.map((l) => texto(l.Tipo_Documento) + "|" + texto(l.ID_Documento) + (texto(l.Tipo_Documento) === "vd" ? "@" + mov : ""));
       for (const d of pedidos) {
         const outro = docParaMov.get(d);
         if (outro && outro !== mov) r.erros.push("DOCUMENTO_JA_CONCILIADO: " + d.replace("|", " ") + " já está ligado ao movimento " + outro);
@@ -326,7 +362,10 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     const tc = abrir(workbook, "tbl_ConciliacaoBancaria", false);
     if (typeof tc === "string") return fim("ESTRUTURA", tc);
     if (tc) {
-      const ind = coluna(tc, "ID_Movimento").map((k, i) => (alvo.has(k) ? i : -1)).filter((i) => i >= 0);
+      const [mov, tipos, docs] = colunas(tc, ["ID_Movimento", "Tipo_Documento", "ID_Documento"]);
+      const vds = new Set(docs.filter((d,i) => tipos[i] === "vd" && alvo.has(mov[i])));
+      mov.forEach((m,i) => { if (tipos[i] === "vd" && vds.has(docs[i])) alvo.add(m); });
+      const ind = mov.map((k, i) => (alvo.has(k) ? i : -1)).filter((i) => i >= 0);
       apagar(tc, ind); r.ligacoes = ind.length;
     }
     const tr = abrir(workbook, "tbl_RecebimentosBanco", false);
