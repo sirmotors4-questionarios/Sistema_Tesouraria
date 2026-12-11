@@ -476,7 +476,7 @@
     return (linhas || []).map((l) => ({
       id: texto(l.ID_Movimento), idBase: texto(l.ID_Movimento), data: iso(l.Data_Movimento), dataValor: iso(l.Data_Valor),
       descricao: texto(l.Descricao), referencia: texto(l.Referencia), valor: numero(l.Valor), saldo: l.Saldo === "" || l.Saldo == null ? null : numero(l.Saldo),
-      conta: texto(l.Conta), origem: "base",
+      conta: texto(l.Conta), idConta: texto(l.ID_Conta), banco: texto(l.Banco), origem: "base",
     })).filter((m) => m.id && m.data && Number.isFinite(m.valor) && !excluir.has(m.id) && (!conta || mesmaConta(m.conta, conta)) && (!de || m.data >= de) && (!ate || m.data <= ate))
       .sort((a, b) => a.data.localeCompare(b.data));
   }
@@ -528,12 +528,18 @@
   // descritivo («Pagamento de Cheque 1294827») ou na referência. O cheque é debitado quando é apresentado, por isso
   // pode cair semanas depois da saída: com o nº igual aceita-se até TOLERANCIA_CHEQUE dias depois.
   const TOLERANCIA_CHEQUE = 90;
+  // Na associação pelo nº do cheque (último passo, sempre a rever) aceita-se até 180 dias entre o débito e a data registada.
+  const JANELA_CHEQUE_REVER = 180;
   const soDigitos = (v) => texto(v).replace(/\D/g, "").replace(/^0+/, "");
   const eCheque = (meio) => /cheq|chq/.test(chaveTexto(meio));
+  // Palavras de cheque nos descritivos: «Cheque», «Chq.Caixa», «Ch.Comp.» (BCI), «DEP CHQ», «com CQ».
+  const PALAVRA_CHEQUE = /cheq|chq|\bch\b|\bcq\b/;
+  // Só números isolados: nunca algarismos do meio de códigos como «B0226070G0GDJGCJ» ou «TT26069JSMM7» (Vista Bank).
+  const NUMERO_ISOLADO = /(?<![A-Za-z0-9])\d{3,12}(?![A-Za-z0-9])/g;
   function chequesDoMovimento(m) {
     if (m._cheques) return m._cheques;
     const desc = chaveTexto(m.descricao + " " + m.referencia), out = new Set();
-    if (/cheq|chq/.test(desc)) for (const t of (texto(m.descricao) + " " + texto(m.referencia)).match(/\d{3,12}/g) || []) out.add(t.replace(/^0+/, ""));
+    if (PALAVRA_CHEQUE.test(desc)) for (const t of (texto(m.descricao) + " " + texto(m.referencia)).match(NUMERO_ISOLADO) || []) out.add(t.replace(/^0+/, ""));
     const ref = texto(m.referencia);
     if (/^\d{3,12}$/.test(ref)) out.add(ref.replace(/^0+/, ""));
     Object.defineProperty(m, "_cheques", {value: out, enumerable: false});
@@ -566,7 +572,7 @@
     for (const c of ch) if (c.length >= 6 && pag.cheque.length >= 6 && (c.endsWith(pag.cheque) || pag.cheque.endsWith(c))) return {tipo: "igual"};
     for (const c of ch) if (abreviado(pag.cheque, c)) return {tipo: "abreviado", banco: c};
     for (const c of ch) if (quaseIgual(c, pag.cheque)) return {tipo: "parecido", banco: c};
-    return {tipo: /cheq|chq/.test(chaveTexto(mov.descricao + " " + mov.referencia)) && ch.size ? "diferente" : "", banco: [...ch][0]};
+    return {tipo: PALAVRA_CHEQUE.test(chaveTexto(mov.descricao + " " + mov.referencia)) && ch.size ? "diferente" : "", banco: [...ch][0]};
   }
 
   // ---------- Código do recibo (Tipo · Ano · Nº) ----------
@@ -727,6 +733,34 @@
         resultado.push({mov: m.id, pags: grupo.map((p) => p.id), pontos: 60, motivos: ["soma de " + grupo.length + " pagamentos igual ao débito"], tipo: "N:1", estado: "sugerido"});
       }
     }
+    // Último passo: associação pelo nº do cheque, para os débitos que ficaram sem par. O nº do cheque no descritivo do
+    // banco é o mesmo da Referencia_Transaccao dos pagamentos, mas a data ou o valor não deixaram ligar acima:
+    //  - mesmo valor, data fora da janela (débito mais de 3 dias antes ou mais de 90 depois da data registada) → sugestão;
+    //  - valor diferente (cheque que paga outras despesas, despacho em falta ou valor mal registado) → sugestão só para
+    //    rever, com a diferença: não pode ser confirmada, porque a gravação exige a soma igual ao débito.
+    for (const m of debitos) {
+      if (usadosM.has(m.id)) continue;
+      for (const c of chequesDoMovimento(m)) {
+        const ps = pagamentos.filter((p) => !usadosP.has(p.id) && p.cheque && (p.cheque === c || abreviado(p.cheque, c) ||
+          (c.length >= 6 && p.cheque.length >= 6 && (c.endsWith(p.cheque) || p.cheque.endsWith(c)))) &&
+          (!p.data || Math.abs(diasEntre(m.data, p.data)) <= JANELA_CHEQUE_REVER));
+        if (!ps.length) continue;
+        const soma = ps.reduce((s, p) => s + centimos(p.valor), 0), alvo = centimos(Math.abs(m.valor)), dif = alvo - soma;
+        const ref = ps.map((p) => p.data).filter(Boolean).sort()[0];
+        const depois = ref ? diasEntre(m.data, ref) : null;
+        const motivos = [ps.length > 1 ? "cheque nº " + c + " em " + ps.length + " pagamentos" : "nº do cheque " + c + " igual"];
+        if (!dif) motivos.push(ps.length > 1 ? "soma igual ao débito" : "valor igual");
+        else motivos.push("valor diferente: banco " + formatar(alvo / 100) + ", Tesouraria " + formatar(soma / 100) + " (diferença " + formatar(dif / 100) + ")" +
+          (Math.abs(dif) <= 100 ? ": arredondamento, corrigir o valor na Tesouraria" : dif > 0 ? ": o cheque pode pagar outras despesas sem este nº de cheque" : ": verificar os valores registados"));
+        if (depois != null && (depois < -3 || depois > TOLERANCIA_CHEQUE))
+          motivos.push(depois < 0 ? "débito " + (-depois) + " dia(s) antes da data de pagamento registada: verificar a data" : "cheque apresentado " + depois + " dia(s) depois da data de pagamento");
+        if (ps.some((p) => !p.data)) motivos.push("pagamento sem data: confirmar e registar a saída");
+        ps.forEach((p) => usadosP.add(p.id)); usadosM.add(m.id);
+        resultado.push({mov: m.id, pags: ps.map((p) => p.id), pontos: dif ? 40 : 70, motivos, dias: depois == null ? null : Math.abs(depois),
+          tipo: ps.length > 1 ? "N:1" : "1:1", estado: "sugerido", porCheque: true, diferenca: dif / 100, ambiguo: false});
+        break;
+      }
+    }
     return {
       pares: resultado,
       bancoSemPar: movimentos.filter((m) => !usadosM.has(m.id)).map((m) => m.id),
@@ -841,10 +875,13 @@
   function relatorio(movimentos, pagamentos, resultado) {
     const porMov = new Map(), porPag = new Map(pagamentos.map((p) => [p.id, p]));
     for (const p of resultado.pares) porMov.set(p.mov, p);
+    // Conciliação de várias contas de uma vez: cada linha leva a conta (só quando os movimentos a trazem).
+    const comConta = movimentos.some((m) => m.contaTexto);
     const linhas = movimentos.map((m) => {
       const par = porMov.get(m.id);
       const pags = par ? par.pags.map((id) => porPag.get(id)).filter(Boolean) : [];
       return {
+        ...(comConta ? {"Conta": m.contaTexto || ""} : {}),
         "Data banco": m.data, "Descritivo banco": m.descricao, "Referência banco": m.referencia,
         "Débito": m.valor < 0 ? -m.valor : "", "Crédito": m.valor > 0 ? m.valor : "", "Saldo": m.saldo ?? "",
         "Estado": !par ? (m.valor > 0 ? "Crédito sem contrapartida" : "Sem correspondência") : par.estado === "sugerido" ? "Sugerido (por confirmar)" : "Conciliado",
@@ -856,7 +893,7 @@
     });
     for (const id of resultado.tesourariaSemPar) {
       const p = porPag.get(id);
-      linhas.push({"Data banco": "", "Descritivo banco": "", "Referência banco": "", "Débito": "", "Crédito": "", "Saldo": "",
+      linhas.push({...(comConta ? {"Conta": p.banco || p.conta || ""} : {}), "Data banco": "", "Descritivo banco": "", "Referência banco": "", "Débito": "", "Crédito": "", "Saldo": "",
         "Estado": "Pagamento sem movimento no extracto", "Tipo": "", "Pontuação": "", "Motivos": "",
         "Requisição": p.requisicao, "Nº Despacho": p.despacho, "Ref. Pagamento": p.referencia, "Fornecedor": p.fornecedor,
         "Data de Saída": p.data || "", "Valor Tesouraria": p.valor});

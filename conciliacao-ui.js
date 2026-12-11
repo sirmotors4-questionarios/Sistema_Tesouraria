@@ -53,7 +53,7 @@
   function preencherContas() {
     const sel = $("conc-conta"), actual = sel.value;
     const contas = contasActivas();
-    sel.replaceChildren(new Option(contas.length ? "Todas as contas (sem filtro)" : "Sem cadastro de contas — filtrar pelo nº abaixo", ""),
+    sel.replaceChildren(new Option(contas.length ? "Todas as contas" : "Sem cadastro de contas — filtrar pelo nº abaixo", ""),
       ...contas.map((c) => new Option(contaTexto(c) || String(c.ID_Conta), String(c.ID_Conta))));
     if ([...sel.options].some((o) => o.value === actual)) sel.value = actual;
     const regs = ctx().registos();
@@ -68,6 +68,20 @@
     if (!c) return {id: "", numero: $("conc-conta-num").value.trim(), banco: "", designacao: "", texto: "", partilhada: [], origemNumero: ""};
     const n = numeroDe(c);
     return {id, numero: n.numero, banco: String(c.Banco ?? "").trim(), designacao: String(c.Designacao_Conta ?? "").trim(), texto: contaTexto(c),
+      partilhada: C.contasComMesmoNumero(contasActivas(), c, n.numero), origemNumero: n.origem};
+  }
+  // Conta do cadastro de um movimento da base mãe: pelo ID_Conta; senão pelo nº (e pelo banco, se o nº estiver repetido).
+  function contaDoMovimento(m) {
+    const contas = contasActivas();
+    if (m.idConta) { const c = contas.find((x) => String(x.ID_Conta) === m.idConta); if (c) return c; }
+    const cand = contas.filter((x) => C.mesmaConta(numeroDe(x).numero, m.conta));
+    const doBanco = cand.filter((x) => !m.banco || banco1(x.Banco) === banco1(m.banco));
+    return doBanco.length === 1 ? doBanco[0] : cand.length === 1 ? cand[0] : null;
+  }
+  // Conta (no formato de contaSeleccionada) a partir de um registo do cadastro.
+  function contaDoCadastro(c) {
+    const n = numeroDe(c);
+    return {id: String(c.ID_Conta), numero: n.numero, banco: String(c.Banco ?? "").trim(), designacao: String(c.Designacao_Conta ?? "").trim(), texto: contaTexto(c),
       partilhada: C.contasComMesmoNumero(contasActivas(), c, n.numero), origemNumero: n.origem};
   }
   // Campo do nº: ligado à conta escolhida (só leitura) e aviso quando o nº falta, vem dos despachos ou está repetido.
@@ -171,7 +185,7 @@
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); ler(e.dataTransfer.files[0]); });
   $("conc-limpar").addEventListener("click", () => reiniciar(true));
   function reiniciar(limparProgresso) {
-    Object.assign(estado, {leitura: null, movimentos: [], saldoInicial: null, saldoFinal: null, resultado: null, confirmados: [], rejeitados: new Set(), tab: "conciliados",
+    Object.assign(estado, {leitura: null, movimentos: [], saldoInicial: null, saldoFinal: null, resultado: null, confirmados: [], rejeitados: new Set(), tab: "conciliados", todasContas: false,
       ficheiro: null, origem: "ficheiro", gravados: [], msgBase: null});
     $("conc-passo2").hidden = true; $("conc-passo3").hidden = true; $("conc-mapa").hidden = true; $("conc-base").hidden = true;
     if (limparProgresso) progresso("");
@@ -323,18 +337,23 @@
 
   // ---------- Conciliar a partir da base mãe (sem voltar a ler o ficheiro) ----------
   $("conc-da-base").addEventListener("click", () => {
-    const c = contaSeleccionada();
-    if (!c.numero) { progresso("Seleccione primeiro a conta bancária.", "conc-erro"); return; }
+    const c = contaSeleccionada(), todas = !c.id && !c.numero;
     const conc = new Set(conciliacoesBase().map((l) => String(l.ID_Movimento)));
-    const movs = C.movimentosDaBase(movimentosBase(), {conta: c.numero, excluir: conc});
+    // Uma conta: pelo ID_Conta (ou pelo nº, nos movimentos antigos sem ID). Todas as contas: todos os movimentos por conciliar.
+    const movs = C.movimentosDaBase(movimentosBase(), {conta: c.id ? "" : c.numero, excluir: conc})
+      .filter((m) => todas || !c.id || (m.idConta ? m.idConta === c.id : C.mesmaConta(m.conta, c.numero)));
+    const nome = todas ? "de todas as contas" : "da conta " + (c.designacao || c.numero);
     if (!movs.length) {
-      progresso(movimentosBase().length ? "Não há movimentos por conciliar da conta " + c.numero + " na base mãe." : "A consulta do Power Automate não devolveu a tabela tbl_MovimentosBancarios ou ainda não foram gravados extractos. Indique o endpoint do TES_BASE_MAE em «Conectar base de dados» (docs/BANCOS_EXTRATOS.md, secção 3).", "conc-erro");
+      progresso(movimentosBase().length ? "Não há movimentos por conciliar " + nome + " na base mãe." : "A consulta do Power Automate não devolveu a tabela tbl_MovimentosBancarios ou ainda não foram gravados extractos. Indique o endpoint do TES_BASE_MAE em «Conectar base de dados» (docs/BANCOS_EXTRATOS.md, secção 3).", "conc-erro");
       return;
     }
     reiniciar(false);
-    estado.origem = "base"; estado.leitura = {metodo: "base mãe", nome: "base mãe", origem: "base"};
+    estado.origem = "base"; estado.todasContas = todas; estado.leitura = {metodo: "base mãe", nome: "base mãe", origem: "base"};
+    for (const m of movs) { const k = contaDoMovimento(m); m.idContaCad = k?.ID_Conta ? String(k.ID_Conta) : ""; m.contaTexto = k ? String(k.Designacao_Conta || k.ID_Conta) : (m.banco + " " + m.conta).trim() || "sem conta"; }
     aplicarResultado({movimentos: movs, saldoInicial: null, saldoFinal: null, avisos: []});
-    progresso(movs.length + " movimento(s) por conciliar da conta " + c.numero + " carregados da base mãe.", "conc-ok");
+    const nContas = new Set(movs.map((m) => m.idContaCad || "?" + m.conta)).size;
+    progresso(movs.length + " movimento(s) por conciliar " + nome + (todas ? " (" + nContas + " conta(s))" : "") + " carregados da base mãe." +
+      (todas ? " Cada conta é conciliada só com os seus pagamentos e recibos." : ""), "conc-ok");
   });
   $("conc-mov-body").addEventListener("change", (e) => {
     const tr = e.target.closest("tr[data-id]"); if (!tr) return;
@@ -393,54 +412,96 @@
   function invalidar() {
     if (estado.resultado) { estado.desactualizado = true; $("conc-executar").textContent = "Conciliar novamente"; desenharResultado(); }
   }
-  function executar() {
-    const conta = contaSeleccionada(), tol = Math.max(0, Math.min(30, Number($("conc-tol").value) || 0));
-    // Fonte dos pagamentos: tblPagamentos (cheque, data e conta de cada saída) quando a consulta a devolve; senão, os despachos
+  // Pagamentos (tblPagamentos ou despachos) e recibos por ligar de uma conta (ou de todas, com conta vazia) no período.
+  function documentosDaConta(conta, {de, ate, tol, gravadas, docConc}) {
     const filtro = {idConta: conta.id, conta: conta.numero, banco: conta.banco, designacao: conta.designacao, contaPartilhada: conta.partilhada.length > 0,
-      de: $("conc-de").value, ate: $("conc-ate").value, toleranciaDias: tol};
-    const tblPag = T("tblPagamentos"), usaTabela = tblPag.length > 0;
-    const despesas = usaTabela ? C.pagamentosDaTabela(tblPag, ctx().registos(), filtro) : C.pagamentosParaConciliar(ctx().registos(), filtro);
-    // Já conciliados na base mãe: o movimento e os documentos ficam de fora (cada um só é conciliado uma vez)
-    const gravadas = conciliacoesBase(), movConc = new Set(gravadas.map((l) => String(l.ID_Movimento)));
+      de, ate, toleranciaDias: tol};
+    const tblPag = T("tblPagamentos");
+    const despesas = tblPag.length ? C.pagamentosDaTabela(tblPag, ctx().registos(), filtro) : C.pagamentosParaConciliar(ctx().registos(), filtro);
     // Entradas do extracto ↔ recibos: os da Tesouraria (tbl_recebimentos: Tipo Doc Recibo · Ano Recibo · Nr Recibo, data de
     // recebimento e conta) e os do PRIMAVERA (tbl_Recibos) que a Tesouraria não tem. O mesmo recibo nunca entra duas vezes
     // (chave Empresa · RC/RE · Ano · Nº) e os já ligados a um crédito ficam de fora, venham de que fonte vierem.
     const BD = window.TES_BASE_DADOS, BASE = window.TES_BASE;
-    let recibos = [];
-    estado.avisosRecibos = [];
+    let recibos = [], avisos = [];
     if (BASE) {
       const d = BD ? BD.dados() : {recibos: T("tbl_Recibos"), ligacoes: T("tbl_RecebimentosBanco")};
       const ligados = [...d.ligacoes.map((l) => l.ID_Recibo), ...gravadas.filter((l) => String(l.Tipo_Documento) === "recibo").map((l) => l.ID_Documento)];
-      const rr = BASE.recibosConciliacao({recibos: d.recibos, recebimentos: T("tbl_recebimentos"), de: $("conc-de").value, ate: $("conc-ate").value,
-        toleranciaDias: tol, ligados, conta: conta.id ? {idConta: conta.id, designacao: conta.designacao, numero: conta.numero} : null});
-      recibos = rr.recibos; estado.avisosRecibos = rr.avisos;
+      const rr = BASE.recibosConciliacao({recibos: d.recibos, recebimentos: T("tbl_recebimentos"), de, ate, toleranciaDias: tol, ligados,
+        conta: conta.id ? {idConta: conta.id, designacao: conta.designacao, numero: conta.numero} : null});
+      recibos = rr.recibos; avisos = rr.avisos;
     }
-    const docConc = new Set(gravadas.map((l) => String(l.Tipo_Documento) + "|" + String(l.ID_Documento)));
-    estado.gravados = estado.movimentos.filter((m) => m.idBase && movConc.has(m.idBase)).map((m) => m.id);
     // Já conciliado: o pagamento (pagamento|ID_Pagamento) ou, de gravações antigas, a despesa (despesa|ID_Despesa)
     const despesasLivres = despesas.filter((p) => !(p.idDocumento && docConc.has(p.tipo + "|" + p.idDocumento)) && !(p.idDespesa && docConc.has("despesa|" + p.idDespesa)));
     const recibosLivres = recibos.filter((p) => !docConc.has("recibo|" + p.idRecibo));
-    estado.docsJaConciliados = despesas.length - despesasLivres.length + recibos.length - recibosLivres.length;
-    estado.pagamentos = [...despesasLivres, ...recibosLivres];
+    return {despesasLivres, recibosLivres, jaConciliados: despesas.length - despesasLivres.length + recibos.length - recibosLivres.length, avisos};
+  }
+  function executar() {
+    const conta = contaSeleccionada(), tol = Math.max(0, Math.min(30, Number($("conc-tol").value) || 0));
+    const de = $("conc-de").value, ate = $("conc-ate").value, usaTabela = T("tblPagamentos").length > 0;
+    // Já conciliados na base mãe: o movimento e os documentos ficam de fora (cada um só é conciliado uma vez)
+    const gravadas = conciliacoesBase(), movConc = new Set(gravadas.map((l) => String(l.ID_Movimento)));
+    const docConc = new Set(gravadas.map((l) => String(l.Tipo_Documento) + "|" + String(l.ID_Documento)));
+    estado.gravados = estado.movimentos.filter((m) => m.idBase && movConc.has(m.idBase)).map((m) => m.id);
+    // Uma conta: um só grupo. Todas as contas (movimentos da base mãe): um grupo por conta, cada um só com os seus
+    // pagamentos e recibos. Um documento sem conta conhecida pode servir a várias contas: só é usado uma vez.
+    const grupos = [];
+    if (estado.todasContas) {
+      const porConta = new Map();
+      for (const m of estado.movimentos) { const k = m.idContaCad || ""; if (!porConta.has(k)) porConta.set(k, []); porConta.get(k).push(m); }
+      for (const [id, movs] of porConta) {
+        const c = contasActivas().find((x) => String(x.ID_Conta) === id);
+        grupos.push({conta: c ? contaDoCadastro(c) : null, movs});
+      }
+    } else grupos.push({conta, movs: estado.movimentos});
+    // vistos: documentos já ligados numa conta (não voltam a ser candidatos); naLista: documentos já listados.
+    // docGrupos: contas em que cada documento foi candidato (a associação manual só oferece os da conta do movimento).
+    const todosDocs = [], vistos = new Set(), naLista = new Set(), semConta = [], docGrupos = new Map();
+    let jaConciliados = 0;
+    estado.avisosRecibos = [];
+    const pares = [], bancoSemPar = [], tesourariaSemPar = [];
     // Decisões manuais mantêm-se: confirmados saem do cálculo; rejeitados não voltam a ser sugeridos.
+    const confirmadosAntes = estado.confirmados;
+    const fixosM = new Set([...confirmadosAntes.map((p) => p.mov), ...estado.gravados]), fixosP = new Set(confirmadosAntes.flatMap((p) => p.pags));
+    for (const g of grupos) {
+      if (!g.conta) { semConta.push(...g.movs); bancoSemPar.push(...g.movs.filter((m) => !fixosM.has(m.id)).map((m) => m.id)); continue; }
+      const docs = documentosDaConta(g.conta, {de, ate, tol, gravadas, docConc});
+      jaConciliados += docs.jaConciliados;
+      for (const a of docs.avisos) if (!estado.avisosRecibos.includes(a)) estado.avisosRecibos.push(a);
+      const livresG = [...docs.despesasLivres, ...docs.recibosLivres].filter((p) => !vistos.has(p.id));
+      for (const p of livresG) {
+        if (!naLista.has(p.id)) { naLista.add(p.id); todosDocs.push(p); }
+        if (!docGrupos.has(p.id)) docGrupos.set(p.id, new Set());
+        docGrupos.get(p.id).add(g.conta.id);
+      }
+      const movLivres = g.movs.filter((m) => !fixosM.has(m.id)), pagLivres = livresG.filter((p) => !fixosP.has(p.id));
+      const r1 = C.conciliar(movLivres, pagLivres.filter((p) => p.tipo !== "recibo"), {toleranciaDias: tol});
+      const r2 = C.conciliar(movLivres, pagLivres.filter((p) => p.tipo === "recibo"), {toleranciaDias: tol, sentido: "credito"});
+      const ps = [...r1.pares, ...r2.pares], comPar = new Set(ps.map((p) => p.mov)), pagComPar = new Set(ps.flatMap((p) => p.pags));
+      pares.push(...ps);
+      bancoSemPar.push(...movLivres.filter((m) => !comPar.has(m.id)).map((m) => m.id));
+      tesourariaSemPar.push(...pagLivres.filter((p) => !pagComPar.has(p.id)).map((p) => p.id));
+      // Um documento sem conta, já ligado nesta conta, não volta a ser candidato nas seguintes
+      for (const id of pagComPar) vistos.add(id);
+    }
+    // Pagamentos sem par que acabaram ligados noutra conta saem da lista «sem par»
+    const ligadosEmAlgum = new Set(pares.flatMap((p) => p.pags));
+    estado.pagamentos = todosDocs; estado.docGrupos = docGrupos;
+    estado.docsJaConciliados = jaConciliados;
     const idsMov = new Set(estado.movimentos.map((m) => m.id)), idsPag = new Set(estado.pagamentos.map((p) => p.id));
-    estado.confirmados = estado.confirmados.filter((p) => idsMov.has(p.mov) && p.pags.every((id) => idsPag.has(id)));
-    const fixosM = new Set([...estado.confirmados.map((p) => p.mov), ...estado.gravados]), fixosP = new Set(estado.confirmados.flatMap((p) => p.pags));
-    const movLivres = estado.movimentos.filter((m) => !fixosM.has(m.id)), pagLivres = estado.pagamentos.filter((p) => !fixosP.has(p.id));
-    const r1 = C.conciliar(movLivres, pagLivres.filter((p) => p.tipo !== "recibo"), {toleranciaDias: tol});
-    const r2 = C.conciliar(movLivres, pagLivres.filter((p) => p.tipo === "recibo"), {toleranciaDias: tol, sentido: "credito"});
-    const pares = [...r1.pares, ...r2.pares], comPar = new Set(pares.map((p) => p.mov)), pagComPar = new Set(pares.flatMap((p) => p.pags));
-    const r = {pares, bancoSemPar: movLivres.filter((m) => !comPar.has(m.id)).map((m) => m.id), tesourariaSemPar: pagLivres.filter((p) => !pagComPar.has(p.id)).map((p) => p.id)};
-    const aceites = r.pares.filter((p) => !p.pags.some((id) => estado.rejeitados.has(p.mov + "|" + id)));
-    const recusados = r.pares.filter((p) => !aceites.includes(p));
+    estado.confirmados = confirmadosAntes.filter((p) => idsMov.has(p.mov) && p.pags.every((id) => idsPag.has(id)));
+    const aceites = pares.filter((p) => !p.pags.some((id) => estado.rejeitados.has(p.mov + "|" + id)));
+    const recusados = pares.filter((p) => !aceites.includes(p));
     estado.resultado = {
       pares: [...estado.confirmados, ...aceites],
-      bancoSemPar: [...r.bancoSemPar, ...recusados.map((p) => p.mov)],
-      tesourariaSemPar: [...r.tesourariaSemPar, ...recusados.flatMap((p) => p.pags)],
+      bancoSemPar: [...bancoSemPar, ...recusados.map((p) => p.mov)],
+      tesourariaSemPar: [...new Set([...tesourariaSemPar.filter((id) => !ligadosEmAlgum.has(id)), ...recusados.flatMap((p) => p.pags)])],
     };
     estado.desactualizado = false;
     $("conc-executar").textContent = "Conciliar";
-    $("conc-fonte-pag").textContent = (usaTabela ? "Fonte: tblPagamentos. " : "Fonte: despachos (a consulta não devolveu tblPagamentos). ") + despesasLivres.length + " pagamento(s) da Tesouraria e " + recibosLivres.length + " recibo(s) por ligar no período" + (conta.texto ? " · " + conta.texto : conta.numero ? " · conta " + conta.numero : " · todas as contas") + "." +
+    const nDesp = todosDocs.filter((p) => p.tipo !== "recibo").length, nRec = todosDocs.length - nDesp;
+    $("conc-fonte-pag").textContent = (usaTabela ? "Fonte: tblPagamentos. " : "Fonte: despachos (a consulta não devolveu tblPagamentos). ") + nDesp + " pagamento(s) da Tesouraria e " + nRec + " recibo(s) por ligar no período" +
+      (estado.todasContas ? " · todas as contas (" + grupos.filter((g) => g.conta).length + ", cada uma com os seus documentos)" : conta.texto ? " · " + conta.texto : conta.numero ? " · conta " + conta.numero : " · todas as contas") + "." +
+      (semConta.length ? " " + semConta.length + " movimento(s) sem conta no cadastro ficaram por conciliar (indique o ID_Conta do extracto)." : "") +
       (estado.gravados.length || estado.docsJaConciliados ? " Já conciliados na base mãe: " + estado.gravados.length + " movimento(s), " + estado.docsJaConciliados + " documento(s)." : "") +
       (T("tbl_recebimentos").length ? "" : " Recibos só do PRIMAVERA: a consulta não devolveu a tbl_recebimentos da Tesouraria.") +
       (estado.avisosRecibos.length ? " Recibos a corrigir na Tesouraria (texto diferente das colunas): " + estado.avisosRecibos.slice(0, 5).join("; ") + (estado.avisosRecibos.length > 5 ? "…" : "") + "." : "");
@@ -449,6 +510,8 @@
   $("conc-executar").addEventListener("click", executar);
 
   const porMov = () => new Map(estado.movimentos.map((m) => [m.id, m]));
+  // Com todas as contas, cada linha diz de que conta é o movimento.
+  const contaNaLinha = (m) => (estado.todasContas && m ? '<br><span class="note">' + esc(m.contaTexto || "") + "</span>" : "");
   const porPag = () => new Map(estado.pagamentos.map((p) => [p.id, p]));
   function desenharResultado() {
     const res = estado.resultado;
@@ -472,7 +535,7 @@
     const colPar = '<tr><th>Data banco</th><th>Descritivo banco</th><th class="num">Valor</th><th>Requisição / recibo</th><th>Fornecedor / cliente</th><th>Despacho / Ref.</th><th>Data</th><th>Motivos</th><th></th></tr>';
     const linhaPar = (p, botoes) => {
       const m = M.get(p.mov), ps = descPags(p.pags);
-      return '<tr data-mov="' + esc(p.mov) + '"><td>' + esc(dataPt(m?.data)) + '</td><td class="conc-wrap">' + esc(m?.descricao) + '</td><td class="num">' + esc(mt(Math.abs(m?.valor || 0))) + "</td>" +
+      return '<tr data-mov="' + esc(p.mov) + '"><td>' + esc(dataPt(m?.data)) + contaNaLinha(m) + '</td><td class="conc-wrap">' + esc(m?.descricao) + '</td><td class="num">' + esc(mt(Math.abs(m?.valor || 0))) + "</td>" +
         "<td>" + ps.map((x) => esc(x.requisicao)).join("<br>") + '</td><td class="conc-wrap">' + ps.map((x) => esc(x.fornecedor)).join("<br>") + "</td>" +
         "<td>" + ps.map((x) => esc([x.despacho, x.referencia].filter(Boolean).join(" / ") || "—")).join("<br>") + "</td><td>" + ps.map((x) => esc((x.data ? dataPt(x.data) : "sem saída"))).join("<br>") + "</td>" +
         '<td><div class="conc-motivos"><span class="conc-pontos" title="Pontuação (0–100)">' + esc(p.pontos) + "</span>" + p.motivos.map((t) => '<span class="conc-chip">' + esc(curto(t)) + "</span>").join("") + (p.ambiguo ? '<span class="conc-chip amb">outro candidato igual</span>' : "") + "</div></td>" +
@@ -484,11 +547,15 @@
       body = res.pares.filter((p) => p.estado !== "sugerido").map((p) => linhaPar(p, '<button type="button" class="text-btn" data-res="desfazer">Desfazer</button>')).join("");
     } else if (estado.tab === "sugeridos") {
       head = colPar;
-      body = res.pares.filter((p) => p.estado === "sugerido").map((p) => linhaPar(p, '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')).join("");
+      // Pelo nº do cheque com valor diferente: só para rever (a gravação exige a soma igual ao débito). Rejeitar liberta o
+      // débito e os pagamentos para «Associar…» com as despesas certas, depois de corrigir o valor ou a referência.
+      body = res.pares.filter((p) => p.estado === "sugerido").map((p) => linhaPar(p, p.diferenca
+        ? '<span class="conc-chip amb" title="O nº do cheque é igual mas o valor não: corrija o valor ou a referência na Tesouraria">Valor diferente</span><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>'
+        : '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')).join("");
     } else if (estado.tab === "banco") {
       const temRecibos = estado.pagamentos.some((p) => p.tipo === "recibo");
       head = '<tr><th>Data</th><th>Descritivo</th><th>Referência</th><th class="num">Débito</th><th class="num">Crédito</th><th></th></tr>';
-      body = res.bancoSemPar.map((id) => M.get(id)).filter(Boolean).map((m) => '<tr data-mov="' + esc(m.id) + '"><td>' + esc(dataPt(m.data)) + '</td><td class="conc-wrap">' + esc(m.descricao) + "</td><td>" + esc(m.referencia) + '</td><td class="num">' + (m.valor < 0 ? esc(mt(-m.valor)) : "") + '</td><td class="num">' + (m.valor > 0 ? esc(mt(m.valor)) : "") + "</td><td>" +
+      body = res.bancoSemPar.map((id) => M.get(id)).filter(Boolean).map((m) => '<tr data-mov="' + esc(m.id) + '"><td>' + esc(dataPt(m.data)) + contaNaLinha(m) + '</td><td class="conc-wrap">' + esc(m.descricao) + "</td><td>" + esc(m.referencia) + '</td><td class="num">' + (m.valor < 0 ? esc(mt(-m.valor)) : "") + '</td><td class="num">' + (m.valor > 0 ? esc(mt(m.valor)) : "") + "</td><td>" +
         (m.valor < 0 || temRecibos ? '<button type="button" class="text-btn" data-res="associar">Associar…</button>' : '<span class="note">Sem recibos na base mãe</span>') + "</td></tr>").join("");
     } else if (estado.tab === "gravados") {
       const porMovBase = new Map();
@@ -508,7 +575,7 @@
     const b = e.target.closest("[data-res]"); if (!b || !estado.resultado) return;
     const mov = b.closest("tr").dataset.mov, res = estado.resultado;
     const par = res.pares.find((p) => p.mov === mov);
-    if (b.dataset.res === "confirmar" && par) {
+    if (b.dataset.res === "confirmar" && par && !par.diferenca) {
       par.estado = "confirmado"; estado.confirmados.push(par);
     } else if ((b.dataset.res === "rejeitar" || b.dataset.res === "desfazer") && par) {
       res.pares = res.pares.filter((p) => p !== par);
@@ -540,6 +607,7 @@
     const marcados = new Set([...document.querySelectorAll("#conc-assoc-lista input:checked")].map((i) => i.value));
     const credito = associarMov.valor > 0;
     const livres = estado.resultado.tesourariaSemPar.map((id) => P.get(id)).filter((p) => p && (p.tipo === "recibo") === credito)
+      .filter((p) => !estado.todasContas || !!estado.docGrupos?.get(p.id)?.has(associarMov.idContaCad)) // só documentos da conta do movimento
       .filter((p) => !f || [p.requisicao, p.fornecedor, p.despacho, p.referencia, mt(p.valor), String(p.valor)].join(" ").toLowerCase().includes(f))
       .sort((a, b) => Math.abs(a.valor - alvo) - Math.abs(b.valor - alvo));
     $("conc-assoc-lista").innerHTML = livres.map((p) => '<label class="conc-assoc-item"><input type="checkbox" value="' + esc(p.id) + '"' + (marcados.has(p.id) ? " checked" : "") + "><span><b>" + esc(mt(p.valor)) + " MT</b> · " + esc(p.requisicao) + " · " + esc(p.fornecedor) + "<br><small>" + esc((p.data ? dataPt(p.data) : "sem saída")) + (p.despacho ? " · despacho " + esc(p.despacho) : "") + (p.referencia ? " · ref. " + esc(p.referencia) : "") + "</small></span></label>").join("") ||
@@ -582,14 +650,14 @@
     if (!escrita()) { progresso("Para gravar, ligue a base de dados e indique o endpoint de escrita do Power Automate (V9).", "conc-erro"); return; }
     const M = porMov(), P = porPag(), naBase = idsBase(), conta = contaSeleccionada();
     const ligacoes = [], semId = [], foraBase = [];
-    for (const p of estado.resultado.pares.filter((x) => x.estado !== "sugerido")) {
+    for (const p of estado.resultado.pares.filter((x) => x.estado !== "sugerido" && !x.diferenca)) {
       const m = M.get(p.mov), ps = p.pags.map((id) => P.get(id));
       if (!m || !m.idBase || (consultaTemBase() || sessao.movimentos.length ? !naBase.has(m.idBase) : false)) { foraBase.push(p); continue; }
       if (ps.some((x) => !x || !(x.tipo === "recibo" ? x.idRecibo : x.idDocumento))) { semId.push(p); continue; }
       const metodo = p.motivos.includes("associação manual") ? "manual" : p.estado === "automatico" ? "automatico" : "confirmado";
       for (const x of ps) ligacoes.push({ID_Movimento: m.idBase, Tipo_Documento: x.tipo === "recibo" ? "recibo" : x.tipo === "pagamento" ? "pagamento" : "despesa", ID_Documento: x.tipo === "recibo" ? x.idRecibo : x.idDocumento,
         Documento: String(x.requisicao || "").slice(0, 80), Valor: Math.round(x.valor * 100) / 100, Data_Banco: m.data, Valor_Banco: Math.round(m.valor * 100) / 100,
-        Descritivo_Banco: String(m.descricao || "").slice(0, 250), Conta: conta.numero || "", Pontos: p.pontos, Motivos: p.motivos.join("; ").slice(0, 250), Metodo: metodo});
+        Descritivo_Banco: String(m.descricao || "").slice(0, 250), Conta: (estado.todasContas ? m.conta : conta.numero) || m.conta || "", Pontos: p.pontos, Motivos: p.motivos.join("; ").slice(0, 250), Metodo: metodo});
     }
     if (!ligacoes.length) {
       progresso(foraBase.length ? "Grave primeiro o extracto na base mãe (passo 2): as conciliações ligam-se aos movimentos gravados." : semId.length ? "As despesas conciliadas não têm ID_Despesa nem Nr na consulta: não é possível gravá-las." : "Não há correspondências conciliadas para gravar (confirme as sugestões primeiro).", "conc-erro");

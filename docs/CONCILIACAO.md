@@ -114,6 +114,19 @@ No extracto, o nº aparece no descritivo («Chq.Caixa 45564506», «Ch.Comp.4556
 | Nº parecido (um algarismo trocado, a mais ou a menos) | **Sugestão**, com a nota «verificar digitação». Os dois números aparecem para corrigir o despacho. |
 | Nº diferente com o mesmo valor | Nunca é automático. |
 | O mesmo cheque e valor em dois despachos | **Sugestão**, com a nota «possível despacho duplicado». |
+| Nº igual e valor igual, mas o débito cai mais de 3 dias **antes** (ou mais de 90 depois) da data de pagamento registada | **Sugestão** que se pode confirmar, com a nota «verificar a data». Aceita-se até 180 dias. |
+| Nº igual e **valor diferente** (um ou vários pagamentos com esse nº) | **Sugestão só para rever**, com o valor do banco, o da Tesouraria e a diferença. Não tem botão «Confirmar», porque a gravação exige a soma igual ao débito. Até 1,00 MT: «arredondamento, corrigir o valor na Tesouraria». Débito maior: «o cheque pode pagar outras despesas sem este nº de cheque». Corrija na Tesouraria, ou rejeite e use «Associar…». |
+
+**Como o nº do cheque é lido no extracto:** basta uma palavra de cheque no descritivo («Cheque», «Chq.Caixa», «Ch.Comp.», «DEP CHQ», «CQ»). Só contam números isolados, de 3 a 12 algarismos. Os códigos do banco com letras e algarismos («B0226070G0GDJGCJ», «TT26069JSMM7», do Vista Bank) não são números de cheque. «VISTA cheque em compensacao» não traz o nº: esse débito é ligado pelo valor e pela data.
+
+Medido com a base de 11/12/2026 (363 pagamentos das contas com extractos gravados):
+
+| | Antes | Agora |
+|---|---|---|
+| Conciliados automaticamente | 132 | **141** |
+| Sem nenhuma correspondência | 113 | **93** |
+| Associados pelo nº do cheque, a rever | 0 | **18** |
+| Avisos falsos «nº do cheque diferente» nos débitos «cheque em compensação» | 82 | **0** |
 
 Resultado com os extractos reais das contas BCI e ABSA e a base de despachos (25/11/2026):
 - a conciliação automática passou de **150 para 188 despesas** e as sugestões desceram de 50 para 38;
@@ -175,3 +188,16 @@ Medido com a base de 11/12/2026, nos créditos já importados das contas BCI, AB
 | Pares 1:1 crédito ↔ recibo (automáticos + sugestões) | 44 | **62** |
 
 Os recibos do PRIMAVERA já não entram em todas as contas: os que têm `Conta_Bancaria` só entram na sua conta.
+
+## Conciliar todas as contas de uma vez
+
+Escolha **«Todas as contas»** e clique em **«Usar movimentos já gravados na base mãe»**. São carregados os movimentos por conciliar de todas as contas.
+
+- **Cada conta é conciliada só com os seus documentos.** Cada movimento pertence à conta do seu `ID_Conta` (ou do nº e banco, nos movimentos antigos). Só é emparelhado com os pagamentos e recibos dessa conta, pelas mesmas regras de uma só conta. Um débito de 7 000 MT na ABSA nunca é ligado a um pagamento de 7 000 MT do BCI.
+- Um documento **sem conta registada** pode ser candidato em mais de uma conta, mas só é ligado uma vez.
+- Os resultados aparecem num só ecrã. Cada linha mostra a conta por baixo da data, e o relatório CSV/Excel ganha a coluna «Conta».
+- «Associar…» só oferece os documentos da conta do movimento.
+- «Gravar conciliação» grava cada ligação com o nº da conta do seu movimento.
+- **Movimentos sem conta no cadastro** ficam por conciliar, e o ecrã indica quantos são.
+- Um extracto lido de ficheiro continua a ser de uma só conta: escolha-a (ou deixe que seja reconhecida pelo nº no ficheiro).
+
