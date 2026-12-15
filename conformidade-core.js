@@ -111,23 +111,40 @@
           valor: desde.reduce((s, p) => s + num(p.Valor_Pagamento), 0), data: u, conta: contaNome.get(id), destino: "bancos", detalhe: desde.length + " saída(s) por verificar no banco"});
       }
     }
-    // E2: continuidade do saldo, por dia (independente da ordem dentro do dia)
+    // E2: continuidade do saldo na ordem do extracto (saldo anterior + movimento = saldo da linha). Os bancos listam
+    // os depósitos de cheque pela ordem de lançamento mas com a data-valor, por isso a verificação por dia dava falsas
+    // quebras. Entre extractos que não se sobrepõem, o primeiro saldo do seguinte tem de continuar o último do anterior.
     movPorConta.forEach((ms, id) => {
-      const porDia = new Map();
-      for (const m of ms) if (texto(m.Saldo) !== "") porDia.set(m._d, (porDia.get(m._d) || []).concat([m]));
-      const diasOrd = [...porDia.keys()].sort();
-      for (let i = 1; i < diasOrd.length; i++) {
-        const ant = porDia.get(diasOrd[i - 1]), hojeM = porDia.get(diasOrd[i]);
-        if (!noPer(diasOrd[i]) || diasOrd[i] < inicio) continue;
-        aval.set("E2", aval.get("E2") + 1);
-        const saldosAnt = new Set(ant.map((m) => cent(m.Saldo))), soma = hojeM.reduce((s, m) => s + cent(m.Valor), 0);
-        // o fim do dia anterior é um dos saldos desse dia; o fim do dia é um dos saldos de hoje
-        const fins = new Set(hojeM.map((m) => cent(m.Saldo)));
-        const ok = [...saldosAnt].some((s) => fins.has(s + soma));
-        if (!ok) {
-          const fimAnt = cent(ant[ant.length - 1].Saldo), dif = Math.min(...hojeM.map((m) => Math.abs(cent(m.Saldo) - (fimAnt + soma)))) / 100;
-          add("E2", {id: "quebra:" + id + ":" + diasOrd[i], ref: contaNome.get(id) || id, descricao: "Entre " + diasOrd[i - 1].split("-").reverse().join("/") + " e " + diasOrd[i].split("-").reverse().join("/"), valor: dif, data: diasOrd[i], conta: contaNome.get(id), destino: "bancos"});
+      const porExtracto = new Map();
+      for (const m of ms) { const k = texto(m.ID_Extrato) || "-"; porExtracto.set(k, (porExtracto.get(k) || []).concat([m])); }
+      const quebra = (m, desc, dif) => add("E2", {id: "quebra:" + id + ":" + texto(m.ID_Movimento || m._i), ref: contaNome.get(id) || id, descricao: desc, valor: Math.abs(dif) / 100, data: m._d, conta: contaNome.get(id), destino: "bancos"});
+      const blocos = [];
+      porExtracto.forEach((ls) => {
+        ls.sort((a, b) => a._i - b._i);
+        // Linhas sem saldo (célula vazia no ficheiro do banco) seguem com o saldo calculado
+        let esperado = null, anterior = null;
+        for (const m of ls) {
+          const temSaldo = texto(m.Saldo) !== "";
+          if (esperado !== null && temSaldo && noPer(m._d) && m._d >= inicio) {
+            aval.set("E2", aval.get("E2") + 1);
+            const dif = cent(m.Saldo) - (esperado + cent(m.Valor));
+            if (dif) quebra(m, "Saldo não continua após " + anterior._d.split("-").reverse().join("/") + " (linha do extracto)", dif);
+          }
+          esperado = temSaldo ? cent(m.Saldo) : esperado === null ? null : esperado + cent(m.Valor);
+          anterior = m;
         }
+        ls.splice(0, ls.length, ...ls.filter((m) => texto(m.Saldo) !== ""));
+        if (!ls.length) return;
+        const datas = ls.map((m) => m._d).sort();
+        blocos.push({de: datas[0], ate: datas[datas.length - 1], primeiro: ls[0], ultimo: ls[ls.length - 1]});
+      });
+      blocos.sort((a, b) => a.de.localeCompare(b.de));
+      for (let i = 1; i < blocos.length; i++) {
+        const a = blocos[i - 1], b = blocos[i];
+        if (b.de <= a.ate || !noPer(b.de) || b.de < inicio) continue; // extractos sobrepostos: sem fronteira a verificar
+        aval.set("E2", aval.get("E2") + 1);
+        const dif = cent(b.primeiro.Saldo) - cent(b.primeiro.Valor) - cent(a.ultimo.Saldo);
+        if (dif) quebra(b.primeiro, "Entre extractos: " + a.ate.split("-").reverse().join("/") + " → " + b.de.split("-").reverse().join("/") + " (falta um período?)", dif);
       }
     });
     // E3: saldo inicial do mapa vs saldo do extracto no fim do dia anterior (quando o extracto cobre a data)

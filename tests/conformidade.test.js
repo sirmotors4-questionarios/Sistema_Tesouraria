@@ -93,3 +93,25 @@ test("regularizações: grupos detectados a partir do estado actual", () => {
   // T: nenhuma inversão serve; T2: ambígua (requisição ou despacho); T3: só o despacho 11/01 → 01/11
   assert.deepEqual(g.corrigir_data.itens.map((i) => [i.id, i.campo, i.para]), [["T3", "Data de Despacho", "2026-11-01"]]);
 });
+
+test("E2: depósito de cheque com data-valor dentro do extracto não é quebra; falta de período entre extractos é", () => {
+  const mov = [
+    {ID_Movimento: "V1", ID_Conta: "C1", ID_Extrato: "X1", Data_Movimento: "2026-11-02", Valor: -100, Saldo: 900},
+    {ID_Movimento: "V2", ID_Conta: "C1", ID_Extrato: "X1", Data_Movimento: "2026-11-04", Valor: 500, Saldo: 1400}, // cheque: data-valor
+    {ID_Movimento: "V3", ID_Conta: "C1", ID_Extrato: "X1", Data_Movimento: "2026-11-02", Valor: -50, Saldo: 1350},
+    {ID_Movimento: "V4", ID_Conta: "C1", ID_Extrato: "X1", Data_Movimento: "2026-11-05", Valor: -50, Saldo: 1300},
+    {ID_Movimento: "V5", ID_Conta: "C1", ID_Extrato: "X2", Data_Movimento: "2026-11-20", Valor: -10, Saldo: 1000}, // falta período: 1300 − 10 ≠ 1000
+    {ID_Movimento: "V6", ID_Conta: "C1", ID_Extrato: "X2", Data_Movimento: "2026-11-21", Valor: -10, Saldo: 990},
+  ];
+  const r = K.avaliar({...base(), movimentos: mov, conciliacao: []});
+  assert.deepEqual(ids(r, "E2"), ["quebra:C1:V5"]);
+});
+
+test("E2: linha sem saldo no ficheiro do banco segue com o saldo calculado", () => {
+  const mov = [
+    {ID_Movimento: "S1", ID_Conta: "C1", ID_Extrato: "X", Data_Movimento: "2026-11-02", Valor: 100, Saldo: 1100},
+    {ID_Movimento: "S2", ID_Conta: "C1", ID_Extrato: "X", Data_Movimento: "2026-11-02", Valor: 0.5, Saldo: ""},
+    {ID_Movimento: "S3", ID_Conta: "C1", ID_Extrato: "X", Data_Movimento: "2026-11-03", Valor: 10, Saldo: 1110.5},
+  ];
+  assert.deepEqual(ids(K.avaliar({...base(), movimentos: mov, conciliacao: []}), "E2"), []);
+});
