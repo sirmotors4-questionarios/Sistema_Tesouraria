@@ -55,3 +55,46 @@ Os despachos agrupados aprovados e ainda sem desembolso não têm conta: aparece
 - Na tabela **Lançamentos** só se escrevem valores nos campos do despacho que já existem; a estrutura não muda e as colunas de fórmulas não são tocadas.
 - O script recusa: despesas que já não estão Pendentes ou que já estão noutro despacho, acções fora da etapa, desembolsos sem conta / meio / nº do cheque ou código, e saídas bancárias anteriores ao desembolso. Nada é gravado se houver um erro.
 - **Sem o endpoint da base mãe** (ou em demonstração) o ciclo funciona em **modo local**, só neste navegador, com as mesmas regras; o separador indica o modo.
+
+## Importar o Mapa de Despachos (histórico)
+
+O separador **⇪ Importar mapa** lê o Excel do mapa diário («REQUISICAO/PEDIDO de DESPACHO <data>» + quadro SALDOS). Antes de gravar, mostra como cada linha cruza com a base.
+
+| Situação | O que acontece |
+|---|---|
+| **Já existe** | A linha tem uma despesa em Lançamentos com o mesmo valor e uma data próxima (normalmente o mesmo fornecedor). Fica ligada a essa despesa, e só se preenchem os campos **vazios**: o Nr de Despacho (com um nº novo), a Data de Despacho e a conta. Nada é substituído. «confirmar» marca uma ligação com fornecedor diferente e data afastada. |
+| **Nova** | Entra em Lançamentos como despesa **paga** (Status Pago, Estado do Despacho Finalizado), com o seu **Nr** e o seu **nº de despacho DES-AAAA-NNNN**. Também cria uma linha na tblPagamentos para os saldos e a conciliação. |
+| Repetida | A mesma requisição (valor e texto) noutro dia até 14 dias depois, porque passou para o despacho seguinte. Conta uma vez, a última. |
+| Proposta | Bloco «REQUISICOES PARA HOJE». Não é um despacho. |
+
+**Cuidados aplicados ao ficheiro**
+- As datas que o Excel guardou como data têm o dia e o mês trocados. Por exemplo, «09/12/2026» ficou 12 de Setembro. A importação corrige-as e usa a data do cabeçalho do bloco.
+- Os anos errados (2025, 2027) passam a 2026.
+
+**Contas**
+- A conta de cada linha vem da fórmula das SAÍDAS no quadro de saldos (por exemplo `=B219+B220`), senão da coluna CONTA.
+- Cada rótulo do mapa liga-se à conta do cadastro **mais usada pelas despesas já registadas** que as suas linhas encontram (pelo menos 3 e 60%). Os rótulos sem dedução escolhem-se no ecrã; a escolha prevalece e fica guardada no navegador.
+
+**Saída bancária das novas**
+- A data é a do **débito no extracto** da mesma conta e com o mesmo valor (de 3 dias antes a 30 dias depois do despacho).
+- Sem extracto, fica a data do despacho como **provisória**, indicada nas Obs, a confirmar na conciliação.
+
+**Histórico**
+- `tbl_MapaDespachos` guarda cada linha do mapa e a despesa a que ficou ligada.
+- `tbl_SaldosMapa` guarda o saldo inicial, as saídas e o remanescente por conta e por dia.
+
+**Gravação**
+- O Office Script `base.importar_mapa` grava por lotes, por ordem de data, para que a numeração siga a cronologia.
+- **Repetir não duplica.** A chave é o ID da linha do mapa, na Referencia_Externa da despesa.
+
+**«Exportar pré-visualização (CSV)»** dá a lista completa para revisão antes de gravar.
+
+Com o mapa de 15/12/2026 e a base desse dia, o resultado é:
+
+| Linhas | Quantidade | Valor | Notas |
+|---|---|---|---|
+| Total do mapa | 979 | | 127 dias |
+| Já existem | 532 | 96,9 M MT | 40 completadas |
+| Novas | 334 | 116,4 M MT | 26 com saída pelo extracto, 308 provisórias, 54 sem conta até se escolher a conta dos rótulos pequenos |
+| Não entram | 113 | | 105 repetidas, 6 propostas, 2 sem valor |
+| Saldos diários | 928 | | |

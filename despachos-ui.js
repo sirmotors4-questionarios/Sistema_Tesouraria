@@ -543,7 +543,7 @@
     $("dsp-n-agrupados").textContent = String(todos.filter((d) => !["Finalizado", "Anulado"].includes(d.estado)).length || "");
     $("dsp-modo").textContent = remoto() ? "● Gravação na base de dados" : ctx().ligado() ? "● Modo local: sem endpoint da base mãe (despachos só neste navegador)" : "● Modo local (demonstração)";
     $("dsp-modo").dataset.remoto = String(remoto());
-    for (const t of ["agrupados", "instantaneos", "saldos"]) { $("dsp-" + t).hidden = st.tab !== t; }
+    for (const t of ["agrupados", "instantaneos", "saldos", "mapa"]) { $("dsp-" + t).hidden = st.tab !== t; }
     document.querySelectorAll("[data-dsp-tab]").forEach((b) => { b.classList.toggle("active", b.dataset.dspTab === st.tab); b.setAttribute("aria-selected", String(b.dataset.dspTab === st.tab)); });
     renderInstantaneos();
     if (st.tab === "saldos") renderSaldos();
