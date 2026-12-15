@@ -446,6 +446,7 @@
     }
   }
   function executarCalculo() {
+    criterioSugestao="";seleccaoSugestoes.clear();
     limparRH();
     const conta = contaSeleccionada(), tol = Math.max(0, Math.min(30, Number($("conc-tol").value) || 0));
     const de = $("conc-de").value, ate = $("conc-ate").value, usaTabela = T("tblPagamentos").length > 0;
@@ -660,9 +661,43 @@
   }
   $("rh-salary-sync").addEventListener("click",()=>sincronizarRH(true));
   $("rh-salary-refresh").addEventListener("click",async()=>{await carregarCatalogoRH(true);});
+  // Exact matching criteria, not ranges; ambiguous candidates remain individually reviewable.
+  let criterioSugestao="", seleccaoSugestoes=new Set();
+  function chaveCriterio(p){return JSON.stringify([p.pontos,p.tipo,p.dias??null,[...p.motivos].sort(),!!p.ambiguo,!!p.diferenca]);}
+  function elegivelLote(p){return p.estado==="sugerido"&&!p.diferenca&&!p.ambiguo&&p.tipo==="1:1"&&p.motivos.includes("valor igual")&&!p.motivos.some(t=>/sem data|sem saída|sem Data de Saída|verificar|parecido|diferente|duplicado|abreviado/i.test(t));}
+  function gruposSugestoes(){
+    const g=new Map();
+    for(const p of estado.resultado?.pares||[]){if(p.estado!=="sugerido")continue;const k=chaveCriterio(p);if(!g.has(k))g.set(k,[]);g.get(k).push(p);}
+    return g;
+  }
+  function visiveisSugestoes(){return (estado.resultado?.pares||[]).filter(p=>p.estado==="sugerido"&&(!criterioSugestao||chaveCriterio(p)===criterioSugestao));}
+  function actualizarSeleccaoSugestoes(){
+    const ps=visiveisSugestoes().filter(elegivelLote), ids=new Set(ps.map(p=>p.mov));
+    seleccaoSugestoes=new Set([...seleccaoSugestoes].filter(id=>ids.has(id)));
+    const escolhidos=ps.filter(p=>seleccaoSugestoes.has(p.mov)), M=porMov();
+    const total=escolhidos.reduce((n,p)=>n+Math.round(Math.abs(M.get(p.mov)?.valor||0)*100),0)/100;
+    $("conc-sug-status").textContent=escolhidos.length+" seleccionadas · "+mt(total)+" MT · "+visiveisSugestoes().length+" sugestões visíveis";
+    $("conc-sug-confirmar").disabled=!escolhidos.length||estado.desactualizado;
+    $("conc-sug-todas").disabled=!ps.length||estado.desactualizado;
+    $("conc-sug-limpar").disabled=!escolhidos.length;
+  }
+  $("conc-sug-criterio").addEventListener("change",e=>{criterioSugestao=e.target.value;seleccaoSugestoes.clear();desenharResultado();});
+  $("conc-sug-todas").addEventListener("click",()=>{if(estado.desactualizado)return;seleccaoSugestoes=new Set(visiveisSugestoes().filter(elegivelLote).map(p=>p.mov));desenharResultado();});
+  $("conc-sug-limpar").addEventListener("click",()=>{seleccaoSugestoes.clear();desenharResultado();});
+  $("conc-res-body").addEventListener("change",e=>{const el=e.target.closest("[data-sug-check]");if(!el||estado.desactualizado)return;const id=el.closest("tr").dataset.mov;if(el.checked)seleccaoSugestoes.add(id);else seleccaoSugestoes.delete(id);actualizarSeleccaoSugestoes();});
+  $("conc-sug-confirmar").addEventListener("click",()=>{
+    if(estado.desactualizado||estado.tab!=="sugeridos")return;
+    const ps=visiveisSugestoes().filter(p=>elegivelLote(p)&&seleccaoSugestoes.has(p.mov)), M=porMov(), P=porPag(), usedM=new Set(), usedP=new Set();
+    for(const p of estado.resultado.pares.filter(p=>p.estado!=="sugerido")){for(const id of p.movs||[p.mov])usedM.add(id);for(const id of p.pags)usedP.add(id);}
+    for(const p of ps){const m=M.get(p.mov),d=P.get(p.pags[0]);if(!m||!d||p.pags.length!==1||usedM.has(p.mov)||usedP.has(d.id)||estado.gravados.includes(p.mov)||Math.round(Math.abs(m.valor)*100)!==Math.round(Math.abs(d.valor)*100)){alert("Conflito ou valor inválido. Concilie novamente antes de confirmar em lote.");return;}usedM.add(p.mov);usedP.add(d.id);}
+    if(!ps.length||!confirm("Confirmar "+ps.length+" sugestões seleccionadas? A gravação na base mãe continua a ser feita em Gravar conciliação."))return;
+    for(const p of ps){p.estado="confirmado";estado.confirmados.push(p);}
+    seleccaoSugestoes.clear();desenharResultado();
+  });
   function desenharResultado() {
     $("rh-salary-panel").hidden = estado.tab !== "salarios";
     const res = estado.resultado;
+    $("conc-sug-panel").hidden=estado.tab!=="sugeridos"||!res;
     if (!res) { $("conc-resumo").innerHTML = ""; $("conc-res-head").innerHTML = ""; $("conc-res-body").innerHTML = '<tr><td class="empty">Clique em «Conciliar» para comparar o extracto com as saídas da Tesouraria.</td></tr>'; return; }
     const gravados = new Set(estado.gravados), disponiveis = estado.movimentos.filter((m) => (!estado.idsPeriodo || estado.idsPeriodo.has(m.id)) && !gravados.has(m.id));
     const s = C.resumo(disponiveis, estado.pagamentos, res);
@@ -696,12 +731,15 @@
       head = colPar;
       body = res.pares.filter((p) => p.estado !== "sugerido").map((p) => linhaPar(p, '<button type="button" class="text-btn" data-res="desfazer">Desfazer</button>')).join("");
     } else if (estado.tab === "sugeridos") {
+      const grupos=gruposSugestoes(), select=$("conc-sug-criterio");
+      if(!grupos.has(criterioSugestao))criterioSugestao="";
+      select.replaceChildren(new Option("Todos os critérios ("+res.pares.filter(p=>p.estado==="sugerido").length+")",""),...[...grupos].sort((a,b)=>b[1][0].pontos-a[1][0].pontos).map(([k,ps])=>new Option(ps[0].pontos+" · "+ps[0].motivos.map(curto).join(" · ")+(ps[0].ambiguo?" · ambíguo":"")+" ("+ps.length+")",k)));select.value=criterioSugestao;actualizarSeleccaoSugestoes();
       head = colPar;
       // Pelo nº do cheque com valor diferente: só para rever (a gravação exige a soma igual ao débito). Rejeitar liberta o
       // débito e os pagamentos para «Associar…» com as despesas certas, depois de corrigir o valor ou a referência.
-      body = res.pares.filter((p) => p.estado === "sugerido").map((p) => linhaPar(p, p.diferenca
+      body = visiveisSugestoes().map((p) => linhaPar(p, (p.diferenca
         ? '<span class="conc-chip amb" title="O nº do cheque é igual mas o valor não: corrija o valor ou a referência na Tesouraria">Valor diferente</span><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>'
-        : '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')).join("");
+        : '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')+(elegivelLote(p)?'<label class="conc-check"><input type="checkbox" data-sug-check aria-label="Seleccionar sugestão para confirmação em lote" '+(seleccaoSugestoes.has(p.mov)?'checked ':'')+(estado.desactualizado?'disabled':'')+'> Seleccionar</label>':'<span class="note">Revisão individual</span>'))).join("");
     } else if (estado.tab === "salarios") {
       head='<tr><th>Modalidade / estado</th><th>Colaboradores</th><th>Movimentos</th><th>Valor (MT)</th><th>Acção</th></tr>';
       body=(rhResultado?.grupos||[]).map((g,i)=>'<tr><td>'+esc(g.tipo)+' — por rever</td><td>'+g.salarios.map(x=>esc(x.codigo+" · "+x.nome)).join("<br>")+'</td><td>'+g.movimentos.map(m=>esc(dataPt(m.data)+" · "+m.descricao+" · "+mt(-m.valor))).join("<br>")+'</td><td>'+esc(mt(g.valor))+'</td><td><button type="button" class="btn conc-mini" data-res="gravar-rh" data-k="'+i+'" '+(!escrita()||estado.desactualizado?'disabled':'')+'>Confirmar e gravar</button></td></tr>').join("");
