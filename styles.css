@@ -381,3 +381,33 @@ tr.clicavel{cursor:pointer}tr.clicavel:hover td{background:#f8fafc}
 .mapa-tabela td.mapa-onde{text-align:left!important;max-width:none}
 .mapa-tabela th{white-space:normal}
 .dsp-mapa-aviso{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+/* ---------- Pagamentos e Saídas ---------- */
+.pg-filtros{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.pg-filtros input[type=search]{flex:1;min-width:260px;max-width:420px;width:auto;padding:9px 11px}
+.pg-filtros select{width:auto;padding:8px 10px}
+.pg-tabela td{min-width:0;font-size:12.8px;padding:10px;vertical-align:top;white-space:normal}
+.pg-tabela td small{color:#738092}
+.pg-tabela td.num,.pg-tabela th.num{white-space:nowrap;text-align:right}
+.pg-tabela tr{cursor:pointer}.pg-tabela tbody tr:hover td{background:#f8fafc}.pg-tabela tr.sel td{background:#fff5f6}
+.pg-tabela input[type=checkbox]{width:16px;height:16px;accent-color:#be2537}
+.pg-tabela tfoot td{background:#f5f7fa;font-size:12.5px}
+.pg-fase{display:inline-block;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px;white-space:nowrap}
+.pg-fase[data-fase="aguarda saida"]{background:#e8eefc;color:#34528c}.pg-fase[data-fase="emitido"]{background:#ede9fe;color:#5b3ea6}.pg-fase[data-fase="por desembolsar"]{background:#fff3d9;color:#8a611f}
+.pg-sug{display:inline-flex;align-items:center;gap:6px;color:#166b46;font-size:12px;font-weight:600;white-space:nowrap}
+.pg-usar{border:1px solid #16a34a;background:#fff;color:#166b46;border-radius:6px;padding:3px 8px;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer}
+.pg-usar:hover{background:#16a34a;color:#fff}
+.pg-sem{color:#cbd5e1}
+.pg-prov{display:inline-block;margin-left:6px;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:8px;background:#fff3d9;color:#8a611f}
+.pg-conc{color:#166b46;font-weight:700;font-size:12px;white-space:nowrap}.pg-semconc{color:#94a3b8;font-size:12px}
+.pg-cheque{display:inline-block;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px;background:#eef2f6;color:#475569;white-space:nowrap}
+.pg-cheque[data-estado="Em circulação"]{background:#fff3d9;color:#8a611f}.pg-cheque[data-estado="Conciliado"]{background:#dff4e8;color:#166b46}.pg-cheque[data-estado="Debitado"]{background:#e8eefc;color:#34528c}
+.pg-form{display:grid;grid-template-columns:auto repeat(4,minmax(130px,1fr)) auto;align-items:end;gap:12px}
+.pg-form label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:#738092;font-weight:600}
+.pg-form input,.pg-form select{padding:8px 10px;font-size:13px}
+.pg-form-resumo{display:flex;flex-direction:column;gap:2px}.pg-form-resumo span{font-weight:700}
+.pg-form-nota{grid-column:1/-1;margin:0;font-size:12px;color:#b45309}
+.pg-dica{color:#738092;font-size:13px}
+.metric.pg-alerta{border-left:4px solid #b3261e}.metric.pg-aviso{border-left:4px solid #d97706}
+.dsp-barra-accoes .dsp-inline input{width:auto}
+@media(max-width:1050px){.pg-form{grid-template-columns:1fr 1fr}.pg-form .dsp-direita{grid-column:1/-1}}
+.pg-tabela td strong{white-space:nowrap}

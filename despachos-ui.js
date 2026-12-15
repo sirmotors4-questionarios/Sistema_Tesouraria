@@ -596,6 +596,6 @@
   window.addEventListener("beforeunload", (e) => { if (sujo()) { e.preventDefault(); e.returnValue = ""; } });
   document.addEventListener("tes:contexto", render);
   document.querySelectorAll('[data-view="despachos"]').forEach((b) => b.addEventListener("click", () => setTimeout(render, 0)));
-  window.TES_DESPACHOS_UI = Object.freeze({render, abrirFicha, criarDoMapa: () => criarDoMapa(null, true)});
+  window.TES_DESPACHOS_UI = Object.freeze({render, abrirFicha, criarDoMapa: () => criarDoMapa(null, true), abrirDespacho: (id) => { st.tab = "agrupados"; document.querySelector('[data-view="despachos"]')?.click(); setTimeout(() => abrir(id), 0); }});
   render();
 })();
