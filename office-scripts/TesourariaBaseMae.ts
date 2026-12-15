@@ -47,6 +47,12 @@
  *                       e Estado do Despacho Finalizado (se tiver nº). tblPagamentos: actualiza o pagamento da despesa (um
  *                       só, não anulado) ou cria «SAI|<ID_Despesa>»; nunca duplica. Despesas de despachos agrupados ainda
  *                       por pagar são recusadas (usar o despacho); as já pagas têm a linha do despacho corrigida.
+ *  base.regularizar — Conformidade: corrige registos fora do ciclo, um tipo de cada vez (campo «accao»), sempre a
+ *                       partir do estado actual em Lançamentos (recusa o que já não está na situação descrita):
+ *                       despacho_pendente (Pendente com nº num despacho agrupado aprovado → Aguardando Saída / Aprovado),
+ *                       atribuir_numero (Aguardando Saída sem nº → nº DES novo), regularizar_pago (Pago sem despacho → nº DES
+ *                       novo, Finalizado, com quem autorizou nas Obs), definir_pendente (sem estado, com valor, fornecedor e
+ *                       empresa → Pendente) e corrigir_data (data com dia e mês trocados → a data invertida).
  *  base.despachos_historico — despachos agrupados do histórico do mapa (um por dia com 2+ despesas): tbl_Despachos
  *                       (Tipo «Agrupado (mapa)», nº DES-AAAA-NNNN atribuído aqui) e tbl_DespachoLinhas. Não altera
  *                       Lançamentos (cada despesa mantém o seu nº). Despachos já criados (ID_Despacho) são ignorados.
@@ -111,7 +117,7 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const digitos = (v: unknown) => texto(v).replace(/\D/g, "").replace(/^0+/, "");
 const cent = (v: unknown) => Math.round(Number(v) * 100);
 const LIMITE = 1500, LIMITE_MOV = 2500, RESERVA_MS = 150000;
-const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico", "base.registar_saida"];
+const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico", "base.registar_saida", "base.regularizar"];
 
 function texto(v: unknown): string { return v === null || v === undefined ? "" : String(v).trim(); }
 // "aaaa-mm-dd" (ou data-hora ISO) → número de série do Excel; outros valores ficam como vêm.
@@ -490,6 +496,13 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     return fim("OK", res.mensagem);
   }
 
+  if (r.operacao === "base.regularizar") {
+    const res = regularizar(workbook, p, r);
+    if (res.codigo !== "OK") return fim(res.codigo, res.mensagem);
+    r.sucesso = true;
+    return fim("OK", res.mensagem);
+  }
+
   if (r.operacao === "base.registar_saida") {
     const res = registarSaida(workbook, p, r);
     if (res.codigo !== "OK") return fim(res.codigo, res.mensagem);
@@ -663,8 +676,9 @@ const DESPACHO_ACCOES: Record<string, string[]> = {
 };
 const MEIOS_DESPACHO = ["Cheque", "Transferência"];
 // Campos da tabela Lançamentos que o despacho actualiza (só valores; a estrutura não muda)
-const L_DATAS = ["Data de Despacho", "Data de Saída"], L_TEXTO = ["Nr de Despacho", "Ref. Pagamento", "Nr de Conta", "ID_Conta"];
+const L_DATAS = ["Data", "Data de Despacho", "Data de Saída"], L_TEXTO = ["Nr de Despacho", "Ref. Pagamento", "Nr de Conta", "ID_Conta"];
 const isoData = (v: unknown): string => {
+  if (typeof v === "string" && /^\d{5}(\.\d+)?$/.test(v.trim())) v = Number(v);
   if (typeof v === "number" && v > 1000) return new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000).toISOString().slice(0, 10);
   const m = texto(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? m[1] + "-" + m[2] + "-" + m[3] : "";
@@ -773,6 +787,17 @@ function despacho(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { c
   const nr = texto(d?.Nr_Despacho);
   if (accao === "enviar") {
     if (!vivas.length) return { codigo: "VALIDACAO", mensagem: "O despacho não tem despesas." };
+    // Conformidade: só se envia à Direcção com as despesas completas
+    const locE = localizarDespesas(workbook, vivas.map((l) => texto(l.ID_Despesa)));
+    if (typeof locE === "string") return { codigo: "ESTRUTURA", mensagem: locE };
+    if (locE.erro) return { codigo: "DESPESA_INEXISTENTE", mensagem: locE.erro };
+    const obrig = ["Fornecedor", "Empresa", "Categoria", "Tipo de Custo"].filter((c) => locE.tab.cab.indexOf(c) >= 0);
+    const valsObrig = obrig.map((c) => coluna(locE.tab, c));
+    locE.linha.forEach((i, id) => {
+      const falta = obrig.filter((c, j) => !texto(valsObrig[j][i]));
+      if (falta.length) r.erros.push("despesa " + id + ": falta " + falta.join(", "));
+    });
+    if (r.erros.length) return { codigo: "INCOMPLETA", mensagem: "Complete as despesas antes de enviar à Direcção — " + r.erros.slice(0, 5).join("; ") };
     for (const l of vivas) mudar(texto(l.ID_Despesa), { "Nr de Despacho": nr, "Data de Despacho": isoData(d?.Data_Despacho), "Estado do Despacho": "Por Aprovar" });
     novoDespacho = { ...novoDespacho, Estado: "Por Aprovar", Data_Envio: hoje };
   } else if (accao === "devolver") {
@@ -1092,4 +1117,71 @@ function registarSaida(workbook: ExcelScript.Workbook, p: Registo, r: Resultado)
   if (regLinhas.length) { const rl = upsert(workbook, "tbl_DespachoLinhas", regLinhas); if (rl.erro) return { codigo: "ESTRUTURA", mensagem: rl.erro }; }
   r.novos = novos; r.alterados = mudLanc.size; r.ligacoes = regPag.length;
   return { codigo: "OK", mensagem: mudLanc.size + " saída(s) registada(s); " + novos + " pagamento(s) novo(s), " + (regPag.length - novos) + " actualizado(s)." };
+}
+
+// ---------- Conformidade: regularizar registos fora do ciclo ----------
+function regularizar(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codigo: string; mensagem: string } {
+  const accao = texto(p.accao), itens = Array.isArray(p.itens) ? (p.itens as Registo[]) : [];
+  const ACCOES = ["despacho_pendente", "atribuir_numero", "regularizar_pago", "definir_pendente", "corrigir_data"];
+  if (ACCOES.indexOf(accao) < 0) return { codigo: "PEDIDO_INVALIDO", mensagem: "accao desconhecida: " + accao };
+  if (!itens.length || itens.length > 500) return { codigo: "PEDIDO_INVALIDO", mensagem: "itens deve ser uma lista (1 a 500)." };
+  const autorizado = texto(p.autorizado_por), utilizador = texto(p.utilizador), agora = new Date().toISOString(), hoje = agora.slice(0, 10);
+  if (accao === "regularizar_pago" && !autorizado) return { codigo: "VALIDACAO", mensagem: "Indique quem autorizou o pagamento (autorizado_por)." };
+  const ids = itens.map((x) => texto(x.ID_Despesa));
+  if (ids.some((x) => !x) || new Set(ids).size !== ids.length) return { codigo: "PEDIDO_INVALIDO", mensagem: "ID_Despesa em falta ou repetido." };
+  const loc = localizarDespesas(workbook, ids);
+  if (typeof loc === "string") return { codigo: "ESTRUTURA", mensagem: loc };
+  if (loc.erro) return { codigo: "DESPESA_INEXISTENTE", mensagem: loc.erro };
+  const col = (c: string) => (loc.tab.cab.indexOf(c) >= 0 ? coluna(loc.tab, c) : []);
+  const obs = col("Obs"), valor = col("Valor"), forn = col("Fornecedor"), emp = col("Empresa"), dDesp = col("Data de Despacho"), dSaida = col("Data de Saída"), dReq = col("Data");
+  // Linhas vivas de despachos agrupados
+  const linhaViva = new Map<string, Registo>();
+  const td = abrir(workbook, "tbl_Despachos", false), tl = abrir(workbook, "tbl_DespachoLinhas", false);
+  const despachos = td && typeof td !== "string" ? corpo(td).map((l) => objecto(td.cab, l)) : [];
+  if (tl && typeof tl !== "string") {
+    const est = new Map(despachos.map((d) => [texto(d.ID_Despacho), texto(d.Estado)] as [string, string]));
+    for (const l of corpo(tl).map((x) => objecto(tl.cab, x))) if (texto(l.Estado_Linha) !== "Retirada" && est.get(texto(l.ID_Despacho)) !== "Anulado") linhaViva.set(texto(l.ID_Despesa), l);
+  }
+  const dataDespachoDe = new Map(despachos.map((d) => [texto(d.ID_Despacho), isoData(d.Data_Despacho)] as [string, string]));
+  // Numeração DES-AAAA-NNNN a seguir ao maior existente
+  const maxDes = new Map<string, number>();
+  for (const x of loc.nrDespacho.concat(despachos.map((d) => texto(d.Nr_Despacho)))) { const m = texto(x).match(/^DES-(\d{4})-(\d+)$/i); if (m) maxDes.set(m[1], Math.max(maxDes.get(m[1]) ?? 0, Number(m[2]))); }
+  const novoNumero = (data: string) => { const ano = (isoData(data) || hoje).slice(0, 4), n = (maxDes.get(ano) ?? 0) + 1; maxDes.set(ano, n); return "DES-" + ano + "-" + String(n).padStart(4, "0"); };
+  const inverter = (d: string) => { const m = d.match(/^(\d{4})-(\d{2})-(\d{2})$/); return m && Number(m[3]) <= 12 ? m[1] + "-" + m[3] + "-" + m[2] : ""; };
+  const nota = (i: number, t: string) => { const o = texto(obs[i]); return (o ? o + " | " : "") + t; };
+  const mud = new Map<string, Registo>();
+  for (const x of itens) {
+    const id = texto(x.ID_Despesa), i = loc.linha.get(id) as number, st = texto(loc.status[i]), nr = texto(loc.nrDespacho[i]), onde = "despesa " + id + ": ";
+    if (accao === "despacho_pendente") {
+      const l = linhaViva.get(id);
+      if (st !== "Pendente" || !nr) { r.erros.push(onde + "já não está Pendente com nº de despacho"); continue; }
+      if (!l || texto(l.Estado_Linha) !== "Aprovada") { r.erros.push(onde + "não está aprovada num despacho agrupado"); continue; }
+      const m: Registo = { Status: "Aguardando Saída", "Estado do Despacho": "Aprovado", Data_Actualizacao: agora };
+      if (!isoData(dDesp[i])) m["Data de Despacho"] = dataDespachoDe.get(texto(l.ID_Despacho)) || hoje;
+      mud.set(id, m);
+    } else if (accao === "atribuir_numero") {
+      if (st !== "Aguardando Saída" || nr) { r.erros.push(onde + "já não está «Aguardando Saída» sem nº"); continue; }
+      const dt = isoData(x.Data_Despacho) || isoData(dDesp[i]) || hoje;
+      mud.set(id, { "Nr de Despacho": novoNumero(dt), "Data de Despacho": dt, "Estado do Despacho": "Aprovado", Obs: nota(i, "Nº de despacho atribuído em regularização (" + hoje + (utilizador ? ", " + utilizador : "") + ")"), Data_Actualizacao: agora });
+    } else if (accao === "regularizar_pago") {
+      if (st !== "Pago" || nr || linhaViva.has(id)) { r.erros.push(onde + "já não está paga sem despacho"); continue; }
+      const dt = isoData(x.Data_Despacho) || isoData(dSaida[i]) || isoData(dReq[i]) || hoje;
+      mud.set(id, { "Nr de Despacho": novoNumero(dt), "Data de Despacho": dt, "Estado do Despacho": "Finalizado",
+        Obs: nota(i, "Regularização: pago sem despacho; autorizado por " + autorizado + " (registado " + hoje + (utilizador ? " por " + utilizador : "") + ")"), Data_Actualizacao: agora });
+    } else if (accao === "definir_pendente") {
+      if (st) { r.erros.push(onde + "já tem estado («" + st + "»)"); continue; }
+      if (!(Number(valor[i]) > 0) || !texto(forn[i]) || !texto(emp[i])) { r.erros.push(onde + "sem valor, fornecedor ou empresa: complete no Excel"); continue; }
+      mud.set(id, { Status: "Pendente", Data_Actualizacao: agora });
+    } else {
+      const campo = texto(x.Campo), de = isoData(x.De), para = isoData(x.Para);
+      const actual = campo === "Data" ? isoData(dReq[i]) : campo === "Data de Despacho" ? isoData(dDesp[i]) : campo === "Data de Saída" ? isoData(dSaida[i]) : "";
+      if (!actual) { r.erros.push(onde + "campo inválido ou vazio: " + campo); continue; }
+      if (actual !== de || inverter(de) !== para) { r.erros.push(onde + campo + " só se corrige invertendo o dia e o mês (" + actual + ")"); continue; }
+      mud.set(id, { [campo]: para, Obs: nota(i, campo + " corrigida de " + de + " para " + para + " (dia/mês trocados; " + hoje + ")"), Data_Actualizacao: agora });
+    }
+  }
+  if (r.erros.length) return { codigo: "VALIDACAO", mensagem: r.erros.slice(0, 5).join("; ") + (r.erros.length > 5 ? " (e mais " + (r.erros.length - 5) + ")" : "") };
+  escreverDespesas(loc.tab, loc.linha, mud);
+  r.alterados = mud.size;
+  return { codigo: "OK", mensagem: mud.size + " despesa(s) regularizada(s) (" + accao + ")." };
 }

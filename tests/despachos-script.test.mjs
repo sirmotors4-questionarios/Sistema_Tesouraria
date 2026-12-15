@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {livro, chamar} from "./livro-excel-mock.mjs";
 
-const CAB_L = ["Nr", "Data", "Nr de Requisição", "Empresa", "Tipo de Custo", "Fornecedor", "Valor", "Nr de Despacho", "Data de Despacho", "Estado do Despacho",
+const CAB_L = ["Nr", "Data", "Nr de Requisição", "Empresa", "Tipo de Custo", "Categoria", "Fornecedor", "Valor", "Nr de Despacho", "Data de Despacho", "Estado do Despacho",
   "Data de Saída", "Status", "F. de Pagamento", "Ref. Pagamento", "Nome do Banco", "Nr de Conta", "ID_Despesa", "ID_Conta"];
 const CAB_P = ["ID_Pagamento", "ID_Despesa", "Data_Pagamento", "ID_Conta", "Meio_Pagamento", "Referencia_Transaccao", "Moeda", "Valor_Pagamento", "Estado_Pagamento",
   "ID_Responsavel", "Data_Registo", "Data_Confirmacao", "ID_Confirmador", "Comprovativo_URL", "Observacoes"];
@@ -18,9 +18,10 @@ function tabela(w, folha, nome, cab, linhas) {
 function base() {
   const w = livro();
   tabela(w, "T. DESPESAS", "Lançamentos", CAB_L, [
-    {Nr: 1, "Nr de Requisição": "R1", Empresa: "Alfa", Valor: 1000, Status: "Pendente", ID_Despesa: "D1", "Tipo de Custo": "Custos Fixos"},
-    {Nr: 2, "Nr de Requisição": "R2", Empresa: "Beta", Valor: 250, Status: "Pendente", ID_Despesa: "D2"},
-    {Nr: 3, "Nr de Requisição": "R3", Empresa: "Alfa", Valor: 75, Status: "Pendente", ID_Despesa: "D3"},
+    {Nr: 1, "Nr de Requisição": "R1", Empresa: "Alfa", Valor: 1000, Status: "Pendente", ID_Despesa: "D1", "Tipo de Custo": "Custos Fixos", Categoria: "Serviços", Fornecedor: "Forn 1"},
+    {Nr: 2, "Nr de Requisição": "R2", Empresa: "Beta", Valor: 250, Status: "Pendente", ID_Despesa: "D2", "Tipo de Custo": "Custos Variáveis", Categoria: "Gás", Fornecedor: "Forn 2"},
+    {Nr: 3, "Nr de Requisição": "R3", Empresa: "Alfa", Valor: 75, Status: "Pendente", ID_Despesa: "D3", "Tipo de Custo": "Custos Variáveis", Categoria: "Água", Fornecedor: "Forn 3"},
+    {Nr: 5, "Nr de Requisição": "R5", Empresa: "Alfa", Valor: 60, Status: "Pendente", ID_Despesa: "D5"},
     {Nr: 4, "Nr de Requisição": "R4", Empresa: "Alfa", Valor: 9, Status: "Pago", ID_Despesa: "D4", "Nr de Despacho": "DES-2026-0041"},
   ]);
   tabela(w, "BD_Pagamentos", "tblPagamentos", CAB_P, []);
@@ -141,4 +142,13 @@ test("despachos do histórico do mapa: cria agrupados com nº próprio, sem mexe
   r = chamar(w, {operacao: "base.despachos_historico", id_pedido: "H2", despachos: desp});
   assert.equal(r.novos, 0);
   assert.equal(w.ler("tbl_Despachos").length, 2);
+});
+
+test("conformidade: não se envia à Direcção um despacho com despesas incompletas", () => {
+  const w = base();
+  pedir(w, "guardar", {despacho: {ID_Despacho: "X1", Data_Despacho: "2026-12-10"}, linhas: [{ID_Despesa: "D1", Valor: 1000}, {ID_Despesa: "D5", Valor: 60}]});
+  const r = pedir(w, "enviar", {ID_Despacho: "X1"});
+  assert.equal(r.codigo, "INCOMPLETA");
+  assert.match(r.mensagem, /D5: falta Fornecedor, Categoria, Tipo de Custo/);
+  assert.equal(w.ler("tbl_Despachos")[0].Estado, "Em preparação", "nada mudou");
 });
