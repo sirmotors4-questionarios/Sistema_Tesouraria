@@ -773,6 +773,17 @@ function despacho(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { c
   const nr = texto(d?.Nr_Despacho);
   if (accao === "enviar") {
     if (!vivas.length) return { codigo: "VALIDACAO", mensagem: "O despacho não tem despesas." };
+    // Conformidade: só se envia à Direcção com as despesas completas
+    const locE = localizarDespesas(workbook, vivas.map((l) => texto(l.ID_Despesa)));
+    if (typeof locE === "string") return { codigo: "ESTRUTURA", mensagem: locE };
+    if (locE.erro) return { codigo: "DESPESA_INEXISTENTE", mensagem: locE.erro };
+    const obrig = ["Fornecedor", "Empresa", "Categoria", "Tipo de Custo"].filter((c) => locE.tab.cab.indexOf(c) >= 0);
+    const valsObrig = obrig.map((c) => coluna(locE.tab, c));
+    locE.linha.forEach((i, id) => {
+      const falta = obrig.filter((c, j) => !texto(valsObrig[j][i]));
+      if (falta.length) r.erros.push("despesa " + id + ": falta " + falta.join(", "));
+    });
+    if (r.erros.length) return { codigo: "INCOMPLETA", mensagem: "Complete as despesas antes de enviar à Direcção — " + r.erros.slice(0, 5).join("; ") };
     for (const l of vivas) mudar(texto(l.ID_Despesa), { "Nr de Despacho": nr, "Data de Despacho": isoData(d?.Data_Despacho), "Estado do Despacho": "Por Aprovar" });
     novoDespacho = { ...novoDespacho, Estado: "Por Aprovar", Data_Envio: hoje };
   } else if (accao === "devolver") {

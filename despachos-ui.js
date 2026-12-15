@@ -143,6 +143,8 @@
       h("div.dsp-card-base", {}, h("strong", {}, mt(r.valor ?? linha?.valor)), badgeTipo(r.tipoCusto || linha?.tipoCusto),
         r.prioridade ? h("span.dsp-prio", {title: "Prioridade"}, "P" + r.prioridade) : null, r.data ? h("span.dsp-data", {}, dataPt(r.data)) : null),
     );
+    const falta = window.TES_CONFORMIDADE && r.idDocumento ? window.TES_CONFORMIDADE.emFalta(r) : [];
+    if (falta.length && !linha?.estado?.match(/Paga|Desembolsada/)) el.append(h("div.dsp-incompleta", {title: "Obrigatório antes de despachar"}, "⚑ Incompleta: falta " + falta.join(", ")));
     if (linha && linha.estado && linha.estado !== D.LINHA.incluida) el.append(h("div.dsp-linha-estado", {"data-estado": linha.estado}, linha.estado + (linha.referencia ? " · " + linha.meio + " " + linha.referencia : "") + (linha.dataSaida ? " · saída " + dataPt(linha.dataSaida) : "")));
     return el;
   }
@@ -388,7 +390,15 @@
     if (ok) { st.aberto = st.rascunho.id; abrir(st.rascunho.id); }
     return ok;
   }
+  // Conformidade: só se envia à Direcção com as despesas completas (fornecedor, empresa, categoria, tipo de custo)
+  function incompletas() {
+    const K = window.TES_CONFORMIDADE, mapa = porId();
+    if (!K) return [];
+    return st.rascunho.ids.map((id) => ({id, r: mapa.get(id)})).filter((x) => x.r).map((x) => ({...x, falta: K.emFalta(x.r)})).filter((x) => x.falta.length);
+  }
   async function enviar(botao) {
+    const inc = incompletas();
+    if (inc.length) { toast("Não pode enviar: " + inc.length + " despesa(s) incompleta(s) — " + inc.slice(0, 3).map((x) => (x.r.requisicao || x.r.fornecedor || "despesa") + " (falta " + x.falta.join(", ") + ")").join("; ") + ". Complete-as em Despesas ou retire-as do despacho.", "erro"); renderEtapa(); return; }
     if (sujo() || st.aberto === "novo") { if (!(await guardar(botao))) return; }
     if (await executar(D.pedido("enviar", {ID_Despacho: st.rascunho.id}), botao, "Enviado à Direcção para aprovação.")) abrir(st.rascunho.id);
   }
