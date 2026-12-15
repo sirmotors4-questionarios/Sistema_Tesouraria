@@ -23,6 +23,17 @@
  *                       (recibos da Tesouraria). Tabelas da base mãe ainda não criadas vêm vazias.
  *                       Só leitura: não cria nem altera nada.
  *
+ *  base.despacho     — despachos agrupados (tbl_Despachos + tbl_DespachoLinhas) e o seu ciclo, campo «accao»:
+ *                       guardar (Em preparação: cria/actualiza o despacho e as despesas agrupadas; o nº DES-AAAA-NNNN é
+ *                       atribuído aqui), enviar (→ Por Aprovar), devolver (→ Em preparação), aprovar (as não aprovadas são
+ *                       retiradas e voltam a Pendente), desembolsar (meio, conta, nº do cheque / código da transferência),
+ *                       saida (data da saída bancária → Pago; todas pagas → Finalizado) e anular.
+ *                       Escreve na tabela Lançamentos só os valores dos campos do despacho que já existem (Nr de Despacho,
+ *                       Data de Despacho, Estado do Despacho, Status, F. de Pagamento, Ref. Pagamento, Nome do Banco,
+ *                       Nr de Conta, ID_Conta, Data de Saída) e regista cada saída na tblPagamentos (ID_Pagamento DSP|…):
+ *                       «Registado» no desembolso, «Confirmado» com a Data_Pagamento na saída bancária.
+ *  base.configurar   — grava definições do site na tblConfiguracoes (só chaves «Cor_Empresa:<empresa>» = #rrggbb).
+ *
  * Cria as tabelas na primeira utilização (folhas BM_*). Valida tudo antes de escrever; não apaga facturas nem recibos.
  * Exclusão mútua: o Power Automate não permite limitar a simultaneidade de um fluxo com resposta HTTP síncrona, por isso
  * as operações que gravam reservam o livro (folha BM_Controlo, A2:C2). Se outra gravação estiver em curso devolvem
@@ -55,23 +66,31 @@ const TABELAS: Record<string, { folha: string; chave: string; colunas: string[] 
   tbl_RecebimentosBanco: { folha: "BM_RecebimentosBanco", chave: "ID_Ligacao", colunas: ["ID_Ligacao", "ID_Recibo", "Data_Banco", "Valor", "Descritivo_Banco", "Conta", "Utilizador", "Data"] },
   tbl_Extratos: { folha: "BM_Extratos", chave: "ID_Extrato", colunas: ["ID_Extrato", "Nome_Original", "Nome_Padronizado", "Banco", "ID_Conta", "Conta", "Formato", "De", "Ate", "Movimentos_Ficheiro", "Novos", "Ja_Existentes", "Saldo_Inicial", "Saldo_Final", "Estado", "Utilizador", "Data_Importacao", "Id_Pedido"] },
   tbl_MovimentosBancarios: { folha: "BM_Movimentos", chave: "ID_Movimento", colunas: ["ID_Movimento", "ID_Conta", "Banco", "Conta", "Data_Movimento", "Data_Valor", "Referencia", "Descricao", "Debito", "Credito", "Valor", "Saldo", "ID_Extrato", "Data_Importacao"] },
+  tbl_Despachos: { folha: "BM_Despachos", chave: "ID_Despacho", colunas: ["ID_Despacho", "Nr_Despacho", "Tipo", "Estado", "Data_Despacho", "Descricao", "Total", "Total_Aprovado", "N_Linhas", "Empresas",
+    "Data_Criacao", "Data_Envio", "Data_Aprovacao", "Aprovado_Por", "Data_Finalizacao", "Utilizador", "Observacoes", "Data_Actualizacao"] },
+  tbl_DespachoLinhas: { folha: "BM_DespachoLinhas", chave: "ID_Linha", colunas: ["ID_Linha", "ID_Despacho", "Nr_Despacho", "ID_Despesa", "Nr", "Requisicao", "Empresa", "Fornecedor", "Tipo_Custo", "Valor", "Ordem",
+    "Estado_Linha", "Motivo", "ID_Conta", "Conta", "Banco", "Nr_Conta", "Meio_Pagamento", "Referencia", "Data_Desembolso", "Data_Saida", "ID_Pagamento", "Data_Actualizacao"] },
   tbl_ConciliacaoBancaria: { folha: "BM_Conciliacao", chave: "ID_Conciliacao", colunas: ["ID_Conciliacao", "ID_Movimento", "Tipo_Documento", "ID_Documento", "Documento", "Valor", "Data_Banco", "Valor_Banco", "Descritivo_Banco", "Conta", "Pontos", "Motivos", "Metodo", "Utilizador", "Data_Importacao", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Valor_Salario_RH"] },
 };
 const TEXTO = ["ID_Documento", "ID_Recibo", "ID_Liquidacao", "ID_Importacao", "ID_Ligacao", "Empresa", "Tipo_Documento", "Serie", "Documento",
   "Codigo_Cliente", "Cliente", "NUIT", "Moeda", "Estado", "Hash", "Modo_Pagamento", "Referencia", "Conta_Bancaria", "Liquidacoes",
   "Documento_Liquidado", "Tipo", "Ficheiro", "Hash_Ficheiro", "Utilizador", "Descritivo_Banco", "Conta", "Id_Pedido",
   "ID_Extrato", "Nome_Original", "Nome_Padronizado", "Banco", "ID_Conta", "Formato", "ID_Movimento", "Descricao",
-  "ID_Conciliacao", "Tipo_Documento", "Motivos", "Metodo", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Filial", "Motivo", "Estorno", "Tipo_Nome"];
-const DATAS = ["Data", "Data_Vencimento", "Data_Banco", "De", "Ate", "Data_Movimento", "Data_Valor"];
-const DATA_HORA = ["Data_Importacao"];
+  "ID_Conciliacao", "Tipo_Documento", "Motivos", "Metodo", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Filial", "Motivo", "Estorno", "Tipo_Nome",
+  "ID_Despacho", "Nr_Despacho", "Descricao", "Empresas", "Aprovado_Por", "Observacoes", "ID_Linha", "ID_Despesa", "Nr", "Requisicao", "Fornecedor",
+  "Tipo_Custo", "Estado_Linha", "Nr_Conta", "Meio_Pagamento", "ID_Pagamento", "Referencia_Transaccao", "Estado_Pagamento", "Chave"];
+const DATAS = ["Data", "Data_Vencimento", "Data_Banco", "De", "Ate", "Data_Movimento", "Data_Valor",
+  "Data_Despacho", "Data_Envio", "Data_Aprovacao", "Data_Finalizacao", "Data_Desembolso", "Data_Saida", "Data_Pagamento", "Data_Confirmacao"];
+const DATA_HORA = ["Data_Importacao", "Data_Criacao", "Data_Actualizacao", "Data_Registo"];
 const NUMEROS = ["Numero", "Total", "Valor", "Linhas_Ficheiro", "Novos", "Alterados", "Iguais", "Rejeitados",
   "Movimentos_Ficheiro", "Ja_Existentes", "Saldo_Inicial", "Saldo_Final", "Debito", "Credito", "Saldo", "Valor_Banco", "Pontos",
-  "Total_Mercadoria", "Total_IVA", "Total_Desconto", "Total_Outros", "Impostos", "Sinal", "Valor_Desconto", "Valor_Salario_RH"];
+  "Total_Mercadoria", "Total_IVA", "Total_Desconto", "Total_Outros", "Impostos", "Sinal", "Valor_Desconto", "Valor_Salario_RH",
+  "Total_Aprovado", "N_Linhas", "Ordem", "Valor_Pagamento"];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const digitos = (v: unknown) => texto(v).replace(/\D/g, "").replace(/^0+/, "");
 const cent = (v: unknown) => Math.round(Number(v) * 100);
 const LIMITE = 1500, LIMITE_MOV = 2500, RESERVA_MS = 150000;
-const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios"];
+const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar"];
 
 function texto(v: unknown): string { return v === null || v === undefined ? "" : String(v).trim(); }
 // "aaaa-mm-dd" (ou data-hora ISO) → número de série do Excel; outros valores ficam como vêm.
@@ -184,8 +203,9 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
   }
   if (r.operacao === "base.consultar") {
     // Tabelas do livro que o script só lê (nunca cria nem altera), para a conciliação: pagamentos com o nº do cheque,
-    // contas com o nº ligado à designação e recebimentos da Tesouraria (Tipo Doc Recibo · Ano Recibo · Nr Recibo).
-    const EXTERNAS = ["tblPagamentos", "tblContas", "tbl_recebimentos"];
+    // contas com o nº ligado à designação, recebimentos da Tesouraria (Tipo Doc Recibo · Ano Recibo · Nr Recibo) e
+    // configurações (cores das empresas nos despachos).
+    const EXTERNAS = ["tblPagamentos", "tblContas", "tbl_recebimentos", "tblConfiguracoes"];
     const pedidas = Array.isArray(p.tabelas) && (p.tabelas as unknown[]).length ? (p.tabelas as unknown[]).map((x) => texto(x)) : Object.keys(TABELAS).concat(EXTERNAS);
     const tabelas: TabelaLida[] = [];
     for (const nome of pedidas) {
@@ -442,6 +462,29 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     r.sucesso = true;
     return fim("OK", r.ligacoes + " ligação(ões) removida(s).");
   }
+  if (r.operacao === "base.despacho") {
+    const res = despacho(workbook, p, r);
+    if (res.codigo !== "OK") return fim(res.codigo, res.mensagem);
+    r.sucesso = true;
+    return fim("OK", res.mensagem);
+  }
+
+  if (r.operacao === "base.configurar") {
+    const defs = (p.definicoes ?? []) as Registo[];
+    if (!Array.isArray(defs) || !defs.length || defs.length > 50) return fim("PEDIDO_INVALIDO", "definicoes deve ser uma lista (1 a 50).");
+    const agora = new Date().toISOString(), regs: Registo[] = [];
+    for (const d of defs) {
+      const k = texto(d?.Chave), v = texto(d?.Valor);
+      if (k.indexOf("Cor_Empresa:") !== 0 || k.length > 80 || !/^#[0-9a-fA-F]{6}$/.test(v)) { r.erros.push("definição não permitida: " + k.slice(0, 40)); continue; }
+      regs.push({ Chave: k, Valor: v.toLowerCase(), Tipo_Dado: "Cor", Descricao: "Cor da empresa " + k.slice(12) + " nos despachos", Categoria: "Despachos",
+        Editavel: true, Data_Actualizacao: agora, ID_Responsavel: texto(p.utilizador) });
+    }
+    if (r.erros.length) return fim("VALIDACAO", r.erros.slice(0, 5).join("; "));
+    const res = upsert(workbook, "tblConfiguracoes", regs, "Chave");
+    if (res.erro) return fim("ESTRUTURA", res.erro);
+    r.novos = res.novos; r.alterados = res.alterados; r.sucesso = true;
+    return fim("OK", regs.length + " definição(ões) gravada(s).");
+  }
   return fim("OPERACAO_DESCONHECIDA", "Operação não suportada: " + r.operacao);
 }
 
@@ -467,11 +510,11 @@ function indiceColuna(letras: string): number { let n = 0; for (const ch of letr
 function abrir(workbook: ExcelScript.Workbook, nome: string, criar: boolean): Tab | string | null {
   const ja = ABERTAS.get(nome);
   if (ja) return ja;
-  const def = TABELAS[nome];
+  const def = TABELAS[nome]; // sem definição: tabela do livro que já existe (Lançamentos, tblPagamentos…); nunca é criada
   const t = workbook.getTable(nome);
   let tab: Tab;
   if (!t) {
-    if (!criar) return null;
+    if (!criar || !def) return null;
     const folha = workbook.getWorksheet(def.folha) ?? workbook.addWorksheet(def.folha);
     const cab = folha.getRangeByIndexes(0, 0, 1, def.colunas.length);
     cab.setValues([def.colunas]);
@@ -488,7 +531,7 @@ function abrir(workbook: ExcelScript.Workbook, nome: string, criar: boolean): Ta
     if (n === 1 && tab.folha.getRangeByIndexes(l0, tab.c0, 1, cab.length).getValues()[0].every((v) => texto(v) === "")) tab.n = 0;
   }
   // Colunas novas (versões mais recentes do script) acrescentadas à direita da tabela existente, sem mexer nos dados
-  const faltam = def.colunas.filter((c) => tab.cab.indexOf(c) < 0);
+  const faltam = def ? def.colunas.filter((c) => tab.cab.indexOf(c) < 0) : [];
   for (const c of faltam) { tab.t.addColumn(-1, undefined, c); tab.cab.push(c); }
   ABERTAS.set(nome, tab);
   return tab;
@@ -541,10 +584,10 @@ function apagar(tab: Tab, indices: number[]) {
 }
 // Upsert por chave: 1 leitura da coluna chave; alterados reescritos por blocos (lê-se o bloco só se o pedido não trouxer
 // todas as colunas); novos num só bloco.
-function upsert(workbook: ExcelScript.Workbook, nome: string, registos: Registo[]): { novos: number; alterados: number; erro: string } {
+function upsert(workbook: ExcelScript.Workbook, nome: string, registos: Registo[], chaveExterna = ""): { novos: number; alterados: number; erro: string } {
   const tab = abrir(workbook, nome, true);
-  if (typeof tab === "string" || !tab) return { novos: 0, alterados: 0, erro: String(tab) };
-  const chave = TABELAS[nome].chave, existentes = new Map<string, number>();
+  if (typeof tab === "string" || !tab) return { novos: 0, alterados: 0, erro: tab ? String(tab) : "A tabela " + nome + " não existe no livro." };
+  const chave = chaveExterna || TABELAS[nome].chave, existentes = new Map<string, number>();
   coluna(tab, chave).forEach((k, i) => { if (k && !existentes.has(k)) existentes.set(k, i); });
   const novos: Registo[] = [], alterar = new Map<number, Registo>();
   for (const o of registos) {
@@ -569,4 +612,206 @@ function upsert(workbook: ExcelScript.Workbook, nome: string, registos: Registo[
   }
   acrescentar(tab, novos);
   return { novos: novos.length, alterados: alterar.size, erro: "" };
+}
+
+// ---------- Despachos agrupados ----------
+const DESPACHO_ACCOES: Record<string, string[]> = {
+  guardar: ["Em preparação"], enviar: ["Em preparação"], devolver: ["Por Aprovar"], aprovar: ["Por Aprovar"],
+  desembolsar: ["Aprovado"], saida: ["Aprovado", "Desembolsado"], anular: ["Em preparação", "Por Aprovar", "Aprovado"],
+};
+const MEIOS_DESPACHO = ["Cheque", "Transferência"];
+// Campos da tabela Lançamentos que o despacho actualiza (só valores; a estrutura não muda)
+const L_DATAS = ["Data de Despacho", "Data de Saída"], L_TEXTO = ["Nr de Despacho", "Ref. Pagamento", "Nr de Conta", "ID_Conta"];
+const isoData = (v: unknown): string => {
+  if (typeof v === "number" && v > 1000) return new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000).toISOString().slice(0, 10);
+  const m = texto(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? m[1] + "-" + m[2] + "-" + m[3] : "";
+};
+
+// Localiza as despesas na tabela Lançamentos (ID_Despesa; «NR-<n>» pelo Nr). Só leitura.
+function localizarDespesas(workbook: ExcelScript.Workbook, ids: string[]): { tab: Tab; linha: Map<string, number>; status: string[]; nrDespacho: string[]; erro: string } | string {
+  const tab = abrir(workbook, "Lançamentos", false);
+  if (typeof tab === "string") return tab;
+  if (!tab) return "A tabela Lançamentos não existe no livro.";
+  const porId = new Map<string, number>(), porNr = new Map<string, number>();
+  coluna(tab, "ID_Despesa").forEach((k, i) => { if (k && !porId.has(k)) porId.set(k, i); });
+  if (ids.some((id) => id.indexOf("NR-") === 0)) coluna(tab, "Nr").forEach((k, i) => { if (k && !porNr.has(k)) porNr.set(k, i); });
+  const linha = new Map<string, number>(), faltam: string[] = [];
+  for (const id of ids) {
+    const i = id.indexOf("NR-") === 0 ? porNr.get(id.slice(3)) : porId.get(id);
+    if (i === undefined) faltam.push(id); else linha.set(id, i);
+  }
+  const erro = faltam.length ? faltam.length + " despesa(s) não encontradas em Lançamentos (ex.: " + faltam[0] + ")." : "";
+  return { tab, linha, status: coluna(tab, "Status"), nrDespacho: coluna(tab, "Nr de Despacho"), erro };
+}
+// Escreve valores célula a célula (as colunas de fórmulas da tabela não são tocadas).
+function escreverDespesas(tab: Tab, linha: Map<string, number>, mudancas: Map<string, Registo>) {
+  mudancas.forEach((campos, id) => {
+    const i = linha.get(id);
+    if (i === undefined) return;
+    for (const c of Object.keys(campos)) {
+      const j = tab.cab.indexOf(c);
+      if (j < 0) continue;
+      const rg = tab.folha.getRangeByIndexes(tab.l0 + i, tab.c0 + j, 1, 1), v = campos[c];
+      if (L_DATAS.indexOf(c) >= 0) { rg.setNumberFormat("dd/mm/yyyy"); rg.setValues([[texto(v) ? serie(v, false) : ""]]); }
+      else if (L_TEXTO.indexOf(c) >= 0) { rg.setNumberFormat("@"); rg.setValues([[texto(v)]]); }
+      else rg.setValues([[v === null || v === undefined ? "" : (v as Valor)]]);
+    }
+  });
+}
+
+function despacho(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codigo: string; mensagem: string } {
+  const accao = texto(p.accao), agora = new Date().toISOString(), hoje = agora.slice(0, 10), utilizador = texto(p.utilizador);
+  if (!DESPACHO_ACCOES[accao]) return { codigo: "PEDIDO_INVALIDO", mensagem: "accao desconhecida: " + accao };
+  const cab = (p.despacho ?? {}) as Registo;
+  const id = texto(p.ID_Despacho) || texto(cab.ID_Despacho);
+  if (!id || id.length > 60) return { codigo: "PEDIDO_INVALIDO", mensagem: "ID_Despacho em falta." };
+  const td = abrir(workbook, "tbl_Despachos", true), tl = abrir(workbook, "tbl_DespachoLinhas", true);
+  if (typeof td === "string" || !td) return { codigo: "ESTRUTURA", mensagem: String(td) };
+  if (typeof tl === "string" || !tl) return { codigo: "ESTRUTURA", mensagem: String(tl) };
+  const despachos = corpo(td).map((l) => objecto(td.cab, l)).filter((d) => texto(d.ID_Despacho));
+  const todas = corpo(tl).map((l, i) => ({ ...objecto(tl.cab, l), __i: i } as Registo)).filter((l) => texto(l.ID_Linha));
+  const d = despachos.filter((x) => texto(x.ID_Despacho) === id)[0] ?? null;
+  const estado = d ? texto(d.Estado) : "";
+  if (!d && accao !== "guardar") return { codigo: "DESPACHO_INEXISTENTE", mensagem: "Despacho " + id + " não encontrado." };
+  if (d && DESPACHO_ACCOES[accao].indexOf(estado) < 0) return { codigo: "ESTADO", mensagem: "O despacho " + texto(d.Nr_Despacho) + " está «" + estado + "»: não permite «" + accao + "»." };
+  const minhas = todas.filter((l) => texto(l.ID_Despacho) === id);
+  const vivas = minhas.filter((l) => texto(l.Estado_Linha) !== "Retirada");
+  const mudLanc = new Map<string, Registo>(), mudLinhas: Registo[] = [];
+  const mudar = (idDespesa: string, campos: Registo) => mudLanc.set(idDespesa, { ...(mudLanc.get(idDespesa) ?? {}), ...campos });
+  const linhaDe = (idDespesa: string) => minhas.filter((l) => texto(l.ID_Despesa) === idDespesa)[0];
+  const total = (ls: Registo[]) => ls.reduce((s, l) => s + cent(l.Valor), 0) / 100;
+  let novoDespacho: Registo = d ? { ...d } : {};
+  delete novoDespacho.__i;
+
+  if (accao === "guardar") {
+    const linhas = (p.linhas ?? []) as Registo[];
+    if (!Array.isArray(linhas) || linhas.length > LIMITE) return { codigo: "PEDIDO_INVALIDO", mensagem: "linhas deve ser uma lista (até " + LIMITE + ")." };
+    const data = isoData(cab.Data_Despacho);
+    if (!data) r.erros.push("Data_Despacho inválida");
+    const ids = linhas.map((l) => texto(l?.ID_Despesa));
+    ids.forEach((x, i) => { if (!x) r.erros.push("linha " + (i + 1) + ": ID_Despesa em falta"); if (ids.indexOf(x) !== i) r.erros.push("despesa repetida: " + x); });
+    linhas.forEach((l, i) => { if (!(Number(l?.Valor) > 0)) r.erros.push("linha " + (i + 1) + ": Valor inválido"); });
+    // Uma despesa só pode estar viva num despacho
+    const outros = new Map<string, string>();
+    const estadoDe = new Map(despachos.map((x) => [texto(x.ID_Despacho), texto(x.Estado)] as [string, string]));
+    for (const l of todas) if (texto(l.ID_Despacho) !== id && texto(l.Estado_Linha) !== "Retirada" && estadoDe.get(texto(l.ID_Despacho)) !== "Anulado") outros.set(texto(l.ID_Despesa), texto(l.Nr_Despacho));
+    for (const x of ids) if (outros.has(x)) r.erros.push("a despesa " + x + " já está no despacho " + outros.get(x));
+    if (r.erros.length) return { codigo: "VALIDACAO", mensagem: r.erros.slice(0, 5).join("; ") };
+    const loc = localizarDespesas(workbook, ids);
+    if (typeof loc === "string") return { codigo: "ESTRUTURA", mensagem: loc };
+    if (loc.erro) return { codigo: "DESPESA_INEXISTENTE", mensagem: loc.erro };
+    loc.linha.forEach((i, x) => {
+      if (texto(loc.status[i]).toLowerCase() !== "pendente") r.erros.push("a despesa " + x + " já não está Pendente (" + texto(loc.status[i]) + ")");
+      else if (texto(loc.nrDespacho[i])) r.erros.push("a despesa " + x + " já tem o despacho " + texto(loc.nrDespacho[i]));
+    });
+    if (r.erros.length) return { codigo: "CONFLITO", mensagem: r.erros.slice(0, 5).join("; ") };
+    let numero = d ? texto(d.Nr_Despacho) : "";
+    if (!numero) {
+      const ano = data.slice(0, 4); let max = 0;
+      for (const n of loc.nrDespacho.concat(despachos.map((x) => texto(x.Nr_Despacho)))) { const m = texto(n).match(/^DES-(\d{4})-(\d+)$/i); if (m && m[1] === ano) max = Math.max(max, Number(m[2])); }
+      numero = "DES-" + ano + "-" + String(max + 1).padStart(4, "0");
+    }
+    // Substitui as linhas do despacho: apaga as antigas e acrescenta as novas
+    apagar(tl, minhas.map((l) => Number(l.__i)));
+    acrescentar(tl, linhas.map((l, i) => ({ ID_Linha: id + "|" + texto(l.ID_Despesa), ID_Despacho: id, Nr_Despacho: numero, ID_Despesa: texto(l.ID_Despesa), Nr: texto(l.Nr),
+      Requisicao: texto(l.Requisicao), Empresa: texto(l.Empresa), Fornecedor: texto(l.Fornecedor), Tipo_Custo: texto(l.Tipo_Custo), Valor: Number(l.Valor),
+      Ordem: i + 1, Estado_Linha: "Incluída", Data_Actualizacao: agora })));
+    const empresas = linhas.map((l) => texto(l.Empresa)).filter((e, i, a) => e && a.indexOf(e) === i);
+    novoDespacho = { ...novoDespacho, ID_Despacho: id, Nr_Despacho: numero, Tipo: "Agrupado", Estado: "Em preparação", Data_Despacho: data, Descricao: texto(cab.Descricao),
+      Observacoes: texto(cab.Observacoes), Total: total(linhas), N_Linhas: linhas.length, Empresas: empresas.join("; "), Utilizador: utilizador || texto(novoDespacho.Utilizador),
+      Data_Criacao: d ? novoDespacho.Data_Criacao : agora, Data_Actualizacao: agora };
+    const rd = upsert(workbook, "tbl_Despachos", [novoDespacho]);
+    if (rd.erro) return { codigo: "ESTRUTURA", mensagem: rd.erro };
+    r.novos = linhas.length; r.estado = "Em preparação"; r.nome_padronizado = numero;
+    return { codigo: "OK", mensagem: numero + " guardado com " + linhas.length + " despesa(s)." };
+  }
+
+  const nr = texto(d?.Nr_Despacho);
+  if (accao === "enviar") {
+    if (!vivas.length) return { codigo: "VALIDACAO", mensagem: "O despacho não tem despesas." };
+    for (const l of vivas) mudar(texto(l.ID_Despesa), { "Nr de Despacho": nr, "Data de Despacho": isoData(d?.Data_Despacho), "Estado do Despacho": "Por Aprovar" });
+    novoDespacho = { ...novoDespacho, Estado: "Por Aprovar", Data_Envio: hoje };
+  } else if (accao === "devolver") {
+    for (const l of vivas) mudar(texto(l.ID_Despesa), { "Nr de Despacho": "", "Data de Despacho": "", "Estado do Despacho": "" });
+    novoDespacho = { ...novoDespacho, Estado: "Em preparação", Data_Envio: "" };
+  } else if (accao === "aprovar") {
+    const por = texto(p.aprovado_por), ap = ((p.aprovadas ?? []) as unknown[]).map((x) => texto(x));
+    const ret = new Map(((p.retiradas ?? []) as Registo[]).map((x) => [texto(x?.ID_Despesa), texto(x?.Motivo)] as [string, string]));
+    if (!por) r.erros.push("aprovado_por em falta");
+    if (!ap.length) r.erros.push("nenhuma despesa aprovada (anule o despacho)");
+    for (const l of vivas) { const x = texto(l.ID_Despesa); if (ap.indexOf(x) < 0 && !ret.has(x)) r.erros.push("a despesa " + x + " não foi aprovada nem retirada"); }
+    if (r.erros.length) return { codigo: "VALIDACAO", mensagem: r.erros.slice(0, 5).join("; ") };
+    for (const l of vivas) {
+      const x = texto(l.ID_Despesa);
+      if (ret.has(x)) { mudLinhas.push({ ID_Linha: l.ID_Linha, Estado_Linha: "Retirada", Motivo: ret.get(x) || "Não aprovada", Data_Actualizacao: agora }); mudar(x, { "Nr de Despacho": "", "Data de Despacho": "", "Estado do Despacho": "" }); }
+      else { mudLinhas.push({ ID_Linha: l.ID_Linha, Estado_Linha: "Aprovada", Data_Actualizacao: agora }); mudar(x, { "Estado do Despacho": "Aprovado", Status: "Aguardando Saída" }); }
+    }
+    novoDespacho = { ...novoDespacho, Estado: "Aprovado", Data_Aprovacao: hoje, Aprovado_Por: por, Total_Aprovado: total(vivas.filter((l) => !ret.has(texto(l.ID_Despesa)))) };
+  } else if (accao === "desembolsar" || accao === "saida") {
+    const pedidas = (p.linhas ?? []) as Registo[];
+    if (!Array.isArray(pedidas) || !pedidas.length) return { codigo: "PEDIDO_INVALIDO", mensagem: "linhas em falta." };
+    const pags: Registo[] = [], depois = new Map<string, string>();
+    for (const q of pedidas) {
+      const x = texto(q?.ID_Despesa), l = linhaDe(x), onde = "despesa " + x + ": ";
+      if (!l) { r.erros.push(onde + "não pertence ao despacho"); continue; }
+      if (accao === "desembolsar") {
+        const meio = texto(q.Meio_Pagamento), ref = texto(q.Referencia), dt = isoData(q.Data_Desembolso);
+        if (texto(l.Estado_Linha) !== "Aprovada") r.erros.push(onde + "não está aprovada por desembolsar");
+        if (MEIOS_DESPACHO.indexOf(meio) < 0) r.erros.push(onde + "meio deve ser Cheque ou Transferência");
+        if (!texto(q.ID_Conta)) r.erros.push(onde + "conta em falta");
+        if (!ref) r.erros.push(onde + (meio === "Cheque" ? "nº do cheque em falta" : "código da transferência em falta"));
+        if (!dt) r.erros.push(onde + "data do desembolso em falta");
+        const idPag = "DSP|" + texto(l.ID_Linha);
+        mudLinhas.push({ ID_Linha: l.ID_Linha, Estado_Linha: "Desembolsada", ID_Conta: texto(q.ID_Conta), Conta: texto(q.Conta), Banco: texto(q.Banco), Nr_Conta: texto(q.Nr_Conta),
+          Meio_Pagamento: meio, Referencia: ref, Data_Desembolso: dt, ID_Pagamento: idPag, Data_Actualizacao: agora });
+        mudar(x, { "F. de Pagamento": meio, "Ref. Pagamento": ref, "ID_Conta": texto(q.ID_Conta), "Nome do Banco": texto(q.Conta) || texto(q.Banco), "Nr de Conta": texto(q.Nr_Conta) });
+        pags.push({ ID_Pagamento: idPag, ID_Despesa: x, Data_Pagamento: "", ID_Conta: texto(q.ID_Conta), Meio_Pagamento: meio, Referencia_Transaccao: ref,
+          Valor_Pagamento: Number(l.Valor), Estado_Pagamento: "Registado", Data_Registo: agora, Observacoes: "Despacho " + nr + " · desembolso " + dt });
+        depois.set(x, "Desembolsada");
+      } else {
+        const dt = isoData(q.Data_Saida);
+        if (texto(l.Estado_Linha) !== "Desembolsada") r.erros.push(onde + "ainda não foi desembolsada");
+        if (!dt) r.erros.push(onde + "data da saída bancária em falta");
+        else if (dt < isoData(l.Data_Desembolso)) r.erros.push(onde + "a saída bancária é anterior ao desembolso");
+        mudLinhas.push({ ID_Linha: l.ID_Linha, Estado_Linha: "Paga", Data_Saida: dt, Data_Actualizacao: agora });
+        mudar(x, { "Data de Saída": dt, Status: "Pago" });
+        pags.push({ ID_Pagamento: texto(l.ID_Pagamento) || "DSP|" + texto(l.ID_Linha), Data_Pagamento: dt, Estado_Pagamento: "Confirmado", Data_Confirmacao: dt, ID_Confirmador: utilizador });
+        depois.set(x, "Paga");
+      }
+    }
+    if (r.erros.length) return { codigo: "VALIDACAO", mensagem: r.erros.slice(0, 5).join("; ") + (r.erros.length > 5 ? " (e mais " + (r.erros.length - 5) + ")" : "") };
+    const estadoFinal = (l: Registo) => depois.get(texto(l.ID_Despesa)) ?? texto(l.Estado_Linha);
+    if (accao === "desembolsar" && vivas.every((l) => estadoFinal(l) !== "Aprovada")) novoDespacho = { ...novoDespacho, Estado: "Desembolsado" };
+    if (accao === "saida" && vivas.every((l) => estadoFinal(l) === "Paga")) {
+      novoDespacho = { ...novoDespacho, Estado: "Finalizado", Data_Finalizacao: hoje };
+      for (const l of vivas) mudar(texto(l.ID_Despesa), { "Estado do Despacho": "Finalizado" });
+    }
+    const loc = localizarDespesas(workbook, Array.from(mudLanc.keys()));
+    if (typeof loc === "string") return { codigo: "ESTRUTURA", mensagem: loc };
+    if (loc.erro) return { codigo: "DESPESA_INEXISTENTE", mensagem: loc.erro };
+    const rp = upsert(workbook, "tblPagamentos", pags, "ID_Pagamento");
+    if (rp.erro) return { codigo: "ESTRUTURA", mensagem: rp.erro };
+    escreverDespesas(loc.tab, loc.linha, mudLanc);
+    r.ligacoes = pags.length;
+  } else if (accao === "anular") {
+    if (minhas.some((l) => ["Desembolsada", "Paga"].indexOf(texto(l.Estado_Linha)) >= 0)) return { codigo: "ESTADO", mensagem: "Já há saídas desembolsadas: não é possível anular." };
+    for (const l of vivas) {
+      mudLinhas.push({ ID_Linha: l.ID_Linha, Estado_Linha: "Retirada", Motivo: texto(p.motivo) || "Despacho anulado", Data_Actualizacao: agora });
+      mudar(texto(l.ID_Despesa), { "Nr de Despacho": "", "Data de Despacho": "", "Estado do Despacho": "", Status: "Pendente" });
+    }
+    novoDespacho = { ...novoDespacho, Estado: "Anulado" };
+  }
+  if (accao !== "desembolsar" && accao !== "saida" && mudLanc.size) {
+    const loc = localizarDespesas(workbook, Array.from(mudLanc.keys()));
+    if (typeof loc === "string") return { codigo: "ESTRUTURA", mensagem: loc };
+    if (loc.erro) return { codigo: "DESPESA_INEXISTENTE", mensagem: loc.erro };
+    escreverDespesas(loc.tab, loc.linha, mudLanc);
+  }
+  if (mudLinhas.length) { const rl = upsert(workbook, "tbl_DespachoLinhas", mudLinhas); if (rl.erro) return { codigo: "ESTRUTURA", mensagem: rl.erro }; }
+  novoDespacho.Data_Actualizacao = agora;
+  const rd = upsert(workbook, "tbl_Despachos", [novoDespacho]);
+  if (rd.erro) return { codigo: "ESTRUTURA", mensagem: rd.erro };
+  r.alterados = mudLanc.size; r.estado = texto(novoDespacho.Estado); r.nome_padronizado = nr;
+  return { codigo: "OK", mensagem: nr + ": " + accao + " gravado (" + texto(novoDespacho.Estado) + ")." };
 }
