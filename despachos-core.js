@@ -27,7 +27,8 @@
   ]);
   const LINHA = Object.freeze({incluida: "Incluída", aprovada: "Aprovada", retirada: "Retirada", desembolsada: "Desembolsada", paga: "Paga"});
   const MEIOS = Object.freeze(["Cheque", "Transferência"]);
-  const PALETA = Object.freeze(["#2563eb", "#16a34a", "#d97706", "#9333ea", "#0891b2", "#dc2626", "#4f46e5", "#65a30d", "#db2777", "#475569"]);
+  // Paleta categórica validada (ordem fixa; daltonismo e contraste verificados com o validador da skill dataviz)
+  const PALETA = Object.freeze(["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]);
   const CHAVE_COR = "Cor_Empresa:";
 
   const texto = (v) => (v === null || v === undefined ? "" : String(v).trim());
