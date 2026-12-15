@@ -33,6 +33,15 @@
  *                       Nr de Conta, ID_Conta, Data de Saída) e regista cada saída na tblPagamentos (ID_Pagamento DSP|…):
  *                       «Registado» no desembolso, «Confirmado» com a Data_Pagamento na saída bancária.
  *  base.configurar   — grava definições do site na tblConfiguracoes (só chaves «Cor_Empresa:<empresa>» = #rrggbb).
+ *  base.importar_mapa — histórico do Mapa de Despachos (folha Excel diária). Por lotes; repetir um lote não duplica:
+ *                       novas: despesas que não existiam → novas linhas em Lançamentos (Status Pago), cada uma com o seu
+ *                              Nr e um Nr de Despacho DES-AAAA-NNNN atribuídos aqui; ignoradas se a Referencia_Externa
+ *                              (ID da linha do mapa) ou o ID_Despesa já existirem;
+ *                       actualizar: despesas que já existiam → só se preenchem os campos VAZIOS (Nr de Despacho «(novo)»
+ *                              recebe um nº, Data de Despacho, Nome do Banco, Nr de Conta, ID_Conta); nada é substituído;
+ *                       pagamentos: tblPagamentos das despesas novas (só acrescenta IDs que não existem);
+ *                       historico: tbl_MapaDespachos (cada linha do mapa e a despesa a que ficou ligada);
+ *                       saldos: tbl_SaldosMapa (saldo inicial, saídas e remanescente por conta e dia).
  *
  * Cria as tabelas na primeira utilização (folhas BM_*). Valida tudo antes de escrever; não apaga facturas nem recibos.
  * Exclusão mútua: o Power Automate não permite limitar a simultaneidade de um fluxo com resposta HTTP síncrona, por isso
@@ -70,6 +79,9 @@ const TABELAS: Record<string, { folha: string; chave: string; colunas: string[] 
     "Data_Criacao", "Data_Envio", "Data_Aprovacao", "Aprovado_Por", "Data_Finalizacao", "Utilizador", "Observacoes", "Data_Actualizacao"] },
   tbl_DespachoLinhas: { folha: "BM_DespachoLinhas", chave: "ID_Linha", colunas: ["ID_Linha", "ID_Despacho", "Nr_Despacho", "ID_Despesa", "Nr", "Requisicao", "Empresa", "Fornecedor", "Tipo_Custo", "Valor", "Ordem",
     "Estado_Linha", "Motivo", "ID_Conta", "Conta", "Banco", "Nr_Conta", "Meio_Pagamento", "Referencia", "Data_Desembolso", "Data_Saida", "ID_Pagamento", "Data_Actualizacao"] },
+  tbl_MapaDespachos: { folha: "BM_MapaDespachos", chave: "ID_Mapa", colunas: ["ID_Mapa", "Linha", "Data", "Fornecedor", "Descricao", "Valor", "Conta_Mapa", "ID_Conta", "Situacao",
+    "ID_Despesa", "Nr_Despacho", "Data_Saida", "Origem_Saida", "ID_Movimento", "Notas", "Data_Importacao"] },
+  tbl_SaldosMapa: { folha: "BM_SaldosMapa", chave: "ID_Saldo", colunas: ["ID_Saldo", "Data", "Conta_Mapa", "ID_Conta", "Saldo_Inicial", "Saidas", "Remanescente", "Nota", "Linha", "Data_Importacao"] },
   tbl_ConciliacaoBancaria: { folha: "BM_Conciliacao", chave: "ID_Conciliacao", colunas: ["ID_Conciliacao", "ID_Movimento", "Tipo_Documento", "ID_Documento", "Documento", "Valor", "Data_Banco", "Valor_Banco", "Descritivo_Banco", "Conta", "Pontos", "Motivos", "Metodo", "Utilizador", "Data_Importacao", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Valor_Salario_RH"] },
 };
 const TEXTO = ["ID_Documento", "ID_Recibo", "ID_Liquidacao", "ID_Importacao", "ID_Ligacao", "Empresa", "Tipo_Documento", "Serie", "Documento",
@@ -78,19 +90,20 @@ const TEXTO = ["ID_Documento", "ID_Recibo", "ID_Liquidacao", "ID_Importacao", "I
   "ID_Extrato", "Nome_Original", "Nome_Padronizado", "Banco", "ID_Conta", "Formato", "ID_Movimento", "Descricao",
   "ID_Conciliacao", "Tipo_Documento", "Motivos", "Metodo", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Filial", "Motivo", "Estorno", "Tipo_Nome",
   "ID_Despacho", "Nr_Despacho", "Descricao", "Empresas", "Aprovado_Por", "Observacoes", "ID_Linha", "ID_Despesa", "Nr", "Requisicao", "Fornecedor",
-  "Tipo_Custo", "Estado_Linha", "Nr_Conta", "Meio_Pagamento", "ID_Pagamento", "Referencia_Transaccao", "Estado_Pagamento", "Chave"];
+  "Tipo_Custo", "Estado_Linha", "Nr_Conta", "Meio_Pagamento", "ID_Pagamento", "Referencia_Transaccao", "Estado_Pagamento", "Chave",
+  "ID_Mapa", "Conta_Mapa", "Situacao", "Origem_Saida", "Notas", "ID_Saldo", "Nota"];
 const DATAS = ["Data", "Data_Vencimento", "Data_Banco", "De", "Ate", "Data_Movimento", "Data_Valor",
   "Data_Despacho", "Data_Envio", "Data_Aprovacao", "Data_Finalizacao", "Data_Desembolso", "Data_Saida", "Data_Pagamento", "Data_Confirmacao"];
 const DATA_HORA = ["Data_Importacao", "Data_Criacao", "Data_Actualizacao", "Data_Registo"];
 const NUMEROS = ["Numero", "Total", "Valor", "Linhas_Ficheiro", "Novos", "Alterados", "Iguais", "Rejeitados",
   "Movimentos_Ficheiro", "Ja_Existentes", "Saldo_Inicial", "Saldo_Final", "Debito", "Credito", "Saldo", "Valor_Banco", "Pontos",
   "Total_Mercadoria", "Total_IVA", "Total_Desconto", "Total_Outros", "Impostos", "Sinal", "Valor_Desconto", "Valor_Salario_RH",
-  "Total_Aprovado", "N_Linhas", "Ordem", "Valor_Pagamento"];
+  "Total_Aprovado", "N_Linhas", "Ordem", "Valor_Pagamento", "Linha", "Saidas", "Remanescente"];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const digitos = (v: unknown) => texto(v).replace(/\D/g, "").replace(/^0+/, "");
 const cent = (v: unknown) => Math.round(Number(v) * 100);
 const LIMITE = 1500, LIMITE_MOV = 2500, RESERVA_MS = 150000;
-const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar"];
+const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa"];
 
 function texto(v: unknown): string { return v === null || v === undefined ? "" : String(v).trim(); }
 // "aaaa-mm-dd" (ou data-hora ISO) → número de série do Excel; outros valores ficam como vêm.
@@ -469,6 +482,13 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     return fim("OK", res.mensagem);
   }
 
+  if (r.operacao === "base.importar_mapa") {
+    const res = importarMapa(workbook, p, r);
+    if (res.codigo !== "OK") return fim(res.codigo, res.mensagem);
+    r.sucesso = true;
+    return fim("OK", res.mensagem);
+  }
+
   if (r.operacao === "base.configurar") {
     const defs = (p.definicoes ?? []) as Registo[];
     if (!Array.isArray(defs) || !defs.length || defs.length > 50) return fim("PEDIDO_INVALIDO", "definicoes deve ser uma lista (1 a 50).");
@@ -815,3 +835,103 @@ function despacho(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { c
   r.alterados = mudLanc.size; r.estado = texto(novoDespacho.Estado); r.nome_padronizado = nr;
   return { codigo: "OK", mensagem: nr + ": " + accao + " gravado (" + texto(novoDespacho.Estado) + ")." };
 }
+
+// ---------- Mapa de Despachos (histórico) ----------
+const L_NUMEROS = ["Nr", "Ano", "Valor", "Valor_Pago", "Valor_Pendente", "Prioridade", "Numeração"];
+const L_DATAS_NOVAS = ["Data", "Data de Despacho", "Data de Saída"], L_DATA_HORA = ["Data_Registo", "Data_Actualizacao"];
+function importarMapa(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codigo: string; mensagem: string } {
+  const lista = (k: string) => { const v = p[k]; return Array.isArray(v) ? (v as Registo[]) : []; };
+  const novas = lista("novas"), actualizar = lista("actualizar"), pagamentos = lista("pagamentos"), historico = lista("historico"), saldos = lista("saldos");
+  for (const [k, v] of [["novas", novas], ["actualizar", actualizar], ["pagamentos", pagamentos], ["historico", historico], ["saldos", saldos]] as [string, Registo[]][])
+    if (v.length > LIMITE) return { codigo: "PEDIDO_INVALIDO", mensagem: k + ": no máximo " + LIMITE + " por lote." };
+  if (!novas.length && !actualizar.length && !historico.length && !saldos.length) return { codigo: "PEDIDO_INVALIDO", mensagem: "Lote vazio." };
+  const agora = new Date().toISOString();
+  novas.forEach((n, i) => {
+    const onde = "nova " + (i + 1) + ": ";
+    if (!texto(n.ID_Despesa) || !texto(n.Referencia_Externa)) r.erros.push(onde + "ID_Despesa e Referencia_Externa obrigatórios");
+    if (!(Number(n.Valor) > 0)) r.erros.push(onde + "Valor inválido");
+    if (!isoData(n.Data)) r.erros.push(onde + "Data inválida");
+  });
+  if (r.erros.length) return { codigo: "VALIDACAO", mensagem: r.erros.slice(0, 5).join("; ") };
+  const tab = abrir(workbook, "Lançamentos", false);
+  if (typeof tab === "string") return { codigo: "ESTRUTURA", mensagem: tab };
+  if (!tab) return { codigo: "ESTRUTURA", mensagem: "A tabela Lançamentos não existe no livro." };
+  for (const n of novas) for (const c of Object.keys(n)) if (tab.cab.indexOf(c) < 0) r.erros.push("coluna inexistente em Lançamentos: " + c);
+  if (r.erros.length) return { codigo: "ESTRUTURA", mensagem: Array.from(new Set(r.erros)).slice(0, 5).join("; ") };
+  // Leituras: chaves e numeração
+  const ids = coluna(tab, "ID_Despesa"), refs = coluna(tab, "Referencia_Externa"), nrs = coluna(tab, "Nr"), desp = coluna(tab, "Nr de Despacho");
+  const linhaDe = new Map<string, number>(); ids.forEach((k, i) => { if (k && !linhaDe.has(k)) linhaDe.set(k, i); });
+  const refsSet = new Set(refs.filter((x) => x));
+  let nr = 0; for (const x of nrs) { const n = Number(x); if (isFinite(n) && n > nr) nr = n; }
+  const maxDes = new Map<string, number>();
+  const td = abrir(workbook, "tbl_Despachos", false);
+  const todosNumeros = desp.concat(td && typeof td !== "string" ? coluna(td, "Nr_Despacho") : []);
+  for (const x of todosNumeros) { const m = texto(x).match(/^DES-(\d{4})-(\d+)$/i); if (m) maxDes.set(m[1], Math.max(maxDes.get(m[1]) ?? 0, Number(m[2]))); }
+  const proximoDespacho = (data: string) => { const ano = isoData(data).slice(0, 4) || hojeAno(); const n = (maxDes.get(ano) ?? 0) + 1; maxDes.set(ano, n); return "DES-" + ano + "-" + String(n).padStart(4, "0"); };
+  const numeroDe = new Map<string, string>(); // ID_Despesa → Nr de Despacho atribuído
+  // 1) Despesas novas
+  const aCriar = novas.filter((n) => !refsSet.has(texto(n.Referencia_Externa)) && !linhaDe.has(texto(n.ID_Despesa)));
+  r.duplicados = novas.length - aCriar.length;
+  const fmts = tab.cab.map((c) => (L_DATAS_NOVAS.indexOf(c) >= 0 ? "dd/mm/yyyy" : L_DATA_HORA.indexOf(c) >= 0 ? "dd/mm/yyyy hh:mm" : L_NUMEROS.indexOf(c) >= 0 ? "General" : "@"));
+  const matriz: Valor[][] = aCriar.map((n) => {
+    const reg: Registo = { ...n, Nr: ++nr, "Nr de Despacho": proximoDespacho(texto(n["Data de Despacho"]) || texto(n.Data)) };
+    numeroDe.set(texto(n.ID_Despesa), texto(reg["Nr de Despacho"]));
+    return tab.cab.map((c, j) => {
+      const v = reg[c];
+      if (v === null || v === undefined || v === "") return "";
+      if (fmts[j] === "dd/mm/yyyy") return serie(v, false);
+      if (fmts[j] === "dd/mm/yyyy hh:mm") return serie(v, true);
+      if (fmts[j] === "General") { const x = Number(v); return isFinite(x) ? x : texto(v); }
+      return texto(v);
+    });
+  });
+  if (matriz.length) {
+    const rg = tab.folha.getRangeByIndexes(tab.l0 + tab.n, tab.c0, matriz.length, tab.cab.length);
+    rg.setNumberFormats(matriz.map(() => fmts));
+    rg.setValues(matriz);
+    const total = tab.n + matriz.length;
+    if (total > Math.max(tab.n, 1)) tab.t.resize(tab.folha.getRangeByIndexes(tab.l0 - 1, tab.c0, total + 1, tab.cab.length));
+    tab.n = total;
+  }
+  // 2) Despesas que já existiam: só campos vazios
+  if (actualizar.length) {
+    const campos = ["Data de Despacho", "Nome do Banco", "Nr de Conta", "ID_Conta"];
+    const atuais = new Map<string, string[]>(campos.map((c) => [c, coluna(tab, c)] as [string, string[]]));
+    const mud = new Map<string, Registo>(), linhas = new Map<string, number>();
+    for (const a of actualizar) {
+      const id = texto(a.ID_Despesa), i = linhaDe.get(id);
+      if (i === undefined) { r.erros.push("despesa inexistente: " + id); continue; }
+      linhas.set(id, i);
+      const pedido = (a.campos ?? {}) as Registo, m: Registo = {};
+      if (pedido["Nr de Despacho"] !== undefined && !texto(desp[i])) { m["Nr de Despacho"] = proximoDespacho(texto(pedido["Data de Despacho"])); numeroDe.set(id, texto(m["Nr de Despacho"])); }
+      for (const c of campos) if (pedido[c] !== undefined && texto(pedido[c]) && !texto((atuais.get(c) ?? [])[i])) m[c] = pedido[c];
+      if (Object.keys(m).length) mud.set(id, m);
+    }
+    if (r.erros.length) return { codigo: "DESPESA_INEXISTENTE", mensagem: r.erros.slice(0, 5).join("; ") };
+    escreverDespesas(tab, linhas, mud);
+    r.alterados = mud.size;
+  }
+  // 3) Pagamentos das despesas novas (só os que não existem)
+  if (pagamentos.length) {
+    const tp = abrir(workbook, "tblPagamentos", false);
+    if (typeof tp === "string" || !tp) return { codigo: "ESTRUTURA", mensagem: tp ? String(tp) : "A tabela tblPagamentos não existe no livro." };
+    const existe = new Set(coluna(tp, "ID_Pagamento"));
+    const novosPag = pagamentos.filter((x) => texto(x.ID_Pagamento) && !existe.has(texto(x.ID_Pagamento)));
+    if (novosPag.length) { const rp = upsert(workbook, "tblPagamentos", novosPag, "ID_Pagamento"); if (rp.erro) return { codigo: "ESTRUTURA", mensagem: rp.erro }; }
+    r.ligacoes = novosPag.length;
+  }
+  // 4) Histórico do mapa e saldos
+  if (historico.length) {
+    const hs = historico.map((h) => ({ ...h, Nr_Despacho: numeroDe.get(texto(h.ID_Despesa)) || texto(h.Nr_Despacho), Data_Importacao: agora }));
+    const rh = upsert(workbook, "tbl_MapaDespachos", hs);
+    if (rh.erro) return { codigo: "ESTRUTURA", mensagem: rh.erro };
+  }
+  if (saldos.length) {
+    const rs = upsert(workbook, "tbl_SaldosMapa", saldos.map((x) => ({ ...x, Data_Importacao: agora })));
+    if (rs.erro) return { codigo: "ESTRUTURA", mensagem: rs.erro };
+  }
+  r.novos = matriz.length; r.estado = "Importado";
+  return { codigo: "OK", mensagem: matriz.length + " despesa(s) nova(s), " + r.alterados + " completada(s), " + r.ligacoes + " pagamento(s), " +
+    historico.length + " linha(s) do mapa, " + saldos.length + " saldo(s)" + (r.duplicados ? "; " + r.duplicados + " já importada(s)" : "") + "." };
+}
+const hojeAno = () => new Date().toISOString().slice(0, 4);
