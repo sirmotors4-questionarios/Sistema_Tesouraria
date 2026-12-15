@@ -124,3 +124,21 @@ test("base.consultar devolve as tabelas dos despachos e as configurações", () 
   const nomes = JSON.parse(r.tabelas_json).map((t) => t.tabela);
   for (const n of ["tbl_Despachos", "tbl_DespachoLinhas", "tblConfiguracoes"]) assert.ok(nomes.includes(n), n);
 });
+
+test("despachos do histórico do mapa: cria agrupados com nº próprio, sem mexer em Lançamentos, e não repete", () => {
+  const w = base();
+  const antes = JSON.stringify(w.ler("Lançamentos"));
+  const desp = [{ID_Despacho: "MAPA|2026-12-02", Data_Despacho: "2026-12-02", Descricao: "Mapa 02/12", linhas: [
+    {ID_Despesa: "D1", Valor: 1000, Estado_Linha: "Paga", Data_Saida: "2026-12-03", Empresa: "Alfa"}, {ID_Despesa: "D2", Valor: 250, Estado_Linha: "Aprovada"}]},
+    {ID_Despacho: "MAPA|2026-12-01", Data_Despacho: "2026-12-01", linhas: [{ID_Despesa: "D3", Valor: 75, Estado_Linha: "Paga"}, {ID_Despesa: "D4", Valor: 9, Estado_Linha: "Paga"}]}];
+  let r = chamar(w, {operacao: "base.despachos_historico", id_pedido: "H1", despachos: desp});
+  assert.equal(r.sucesso, true, r.mensagem);
+  assert.equal(r.novos, 2);
+  const d = w.ler("tbl_Despachos");
+  assert.deepEqual(d.map((x) => [x.ID_Despacho, x.Nr_Despacho, x.Estado]), [["MAPA|2026-12-01", "DES-2026-0042", "Finalizado"], ["MAPA|2026-12-02", "DES-2026-0043", "Aprovado"]], "por ordem de data");
+  assert.equal(w.ler("tbl_DespachoLinhas").length, 4);
+  assert.equal(JSON.stringify(w.ler("Lançamentos")), antes, "Lançamentos intacta");
+  r = chamar(w, {operacao: "base.despachos_historico", id_pedido: "H2", despachos: desp});
+  assert.equal(r.novos, 0);
+  assert.equal(w.ler("tbl_Despachos").length, 2);
+});

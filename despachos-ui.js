@@ -1,4 +1,4 @@
-/* Despachos — interface. Agrupados (arrastar e largar, ciclo Direcção → desembolso → saída bancária), instantâneos e
+/* Despachos — interface. Agrupados (arrastar e largar, ciclo Direcção → desembolso → saída bancária), espontâneos e
  * saldos das contas. Lê as despesas e a base mãe pelo app.js (TES_CONTEXTO); grava pelo Office Script («base.despacho»,
  * «base.configurar»). Sem ligação de escrita funciona em modo local (só neste navegador), com as mesmas regras. */
 (() => {
@@ -189,14 +189,14 @@
         h("dl.dsp-ficha-dados", {}, campo("Estado do despacho", d.estado), campo("Data do despacho", dataPt(d.data)), campo("Situação da despesa", l.estado),
           campo("Meio", l.meio), campo(l.meio === "Cheque" ? "Nº do cheque" : "Código da transferência", l.referencia), campo("Conta", l.conta),
           campo("Data do desembolso", l.dataDesembolso && dataPt(l.dataDesembolso)), campo("Saída bancária", l.dataSaida && dataPt(l.dataSaida)), campo("Motivo", l.motivo, true)))
-        : r.despacho ? h("p.note", {}, "Despacho instantâneo " + r.despacho + (r.dataSaida ? " · saída bancária " + dataPt(r.dataSaida) : " · a aguardar saída bancária")) : null,
+        : r.despacho ? h("p.note", {}, "Despacho espontâneo " + r.despacho + (r.dataSaida ? " · saída bancária " + dataPt(r.dataSaida) : " · a aguardar saída bancária")) : null,
     );
     const accoes = $("dsp-ficha-accoes");
     put(accoes);
     const emPrep = st.rascunho && despachoEditavel();
     if (emPrep && st.rascunho.ids.includes(id)) accoes.append(h("button.btn", {type: "button", onclick: () => { mover([id], false); $("dsp-ficha").close(); }}, "Retirar do despacho"));
     else if (emPrep && D.despesasPendentes([r], despachos()).length) accoes.append(h("button.btn.btn-primary", {type: "button", onclick: () => { mover([id], true); $("dsp-ficha").close(); }}, "+ Adicionar ao despacho"));
-    if (D.despesasPendentes([r], despachos()).length && ctx().abrirDespesa) accoes.append(h("button.btn", {type: "button", title: "Abre a ficha da despesa para emitir um despacho só desta despesa", onclick: () => { $("dsp-ficha").close(); ctx().abrirDespesa(r.id); }}, "⚡ Despacho instantâneo"));
+    if (D.despesasPendentes([r], despachos()).length && ctx().abrirDespesa) accoes.append(h("button.btn", {type: "button", title: "Abre a ficha da despesa para emitir um despacho só desta despesa", onclick: () => { $("dsp-ficha").close(); ctx().abrirDespesa(r.id); }}, "⚡ Despacho espontâneo"));
     accoes.append(h("button.btn", {type: "submit"}, "Fechar"));
     $("dsp-ficha").showModal();
   }
@@ -215,6 +215,12 @@
     const lista = todos.filter((d) => (st.filtroEstado ? d.estado === st.filtroEstado : d.estado !== "Anulado"))
       .filter((d) => !k || [d.numero, d.descricao, d.estado, ...d.linhas.map((l) => l.empresa + " " + l.fornecedor + " " + l.requisicao)].join(" ").toLowerCase().includes(k));
     const cont = $("dsp-lista");
+    const doMapa = pendentesDoMapa();
+    const banner = doMapa.length ? h("div.dsp-aviso.dsp-mapa-aviso", {}, h("span", {}, "O histórico do Mapa de Despachos tem ", h("strong", {}, doMapa.length + " dia(s) com várias despesas"),
+      " (" + doMapa.reduce((n, d) => n + d.linhas.length, 0) + " despesas) ainda sem despacho agrupado. Cada despesa mantém o seu nº; o despacho do dia recebe um nº próprio."),
+      h("button.btn.btn-primary.dsp-btn-peq", {type: "button", onclick: (e) => criarDoMapa(e.currentTarget)}, "Criar " + doMapa.length + " despachos agrupados")) : null;
+    $("dsp-mapa-aviso")?.remove();
+    if (banner) { banner.id = "dsp-mapa-aviso"; cont.before(banner); }
     if (!lista.length) {
       put(cont, h("div.dsp-vazio", {}, h("strong", {}, todos.length ? "Nenhum despacho nesta etapa." : "Ainda não há despachos agrupados."),
         h("p", {}, "Crie um despacho e arraste para ele as despesas pendentes."), h("button.btn.btn-primary", {type: "button", onclick: novo}, "+ Novo despacho agrupado")));
@@ -230,6 +236,32 @@
         h("div.dsp-item-d", {}, h("strong", {}, mt(r.total)), h("small", {}, r.n + " despesa(s)" + (d.estado === "Desembolsado" || d.estado === "Aprovado" ? " · " + r.desembolsadas + "/" + r.n + " desembolsadas · " + r.pagas + "/" + r.n + " saídas" : ""))),
         prox ? h("span.dsp-item-accao", {}, prox + " →") : h("span.dsp-item-accao.fim", {}, "Ver"));
     }));
+  }
+
+  // ---------- Despachos agrupados do histórico do mapa ----------
+  function pendentesDoMapa() {
+    const M = window.TES_MAPA, hist = ctx().tabela("tbl_MapaDespachos");
+    if (!M || !remoto() || !hist.length) return [];
+    return M.despachosDoHistorico(hist, {registos: registos(), contas: ctx().contas(), agrupadas: D.despesasAgrupadas(despachos()), existentes: new Set(despachos().map((d) => d.id))});
+  }
+  async function criarDoMapa(botao, silencioso) {
+    const lista = pendentesDoMapa();
+    if (!lista.length || st.ocupado) return 0;
+    st.ocupado = true;
+    const texto = botao?.textContent;
+    if (botao) { botao.disabled = true; botao.textContent = "A criar…"; }
+    let n = 0;
+    try {
+      for (let i = 0; i < lista.length; i += 40) {
+        const r = await ctx().escrever({operacao: "base.despachos_historico", id_pedido: crypto.randomUUID(), despachos: lista.slice(i, i + 40), utilizador: lerLS(NOME_KEY, "")});
+        n += r.novos || 0;
+        if (botao) botao.textContent = "A criar… " + Math.min(i + 40, lista.length) + "/" + lista.length;
+      }
+      await ctx().recarregarBase?.();
+      if (!silencioso) toast(n + " despacho(s) agrupado(s) criados a partir do mapa.");
+    } catch (e) { toast("Não gravado: " + e.message, "erro"); }
+    finally { st.ocupado = false; if (botao) { botao.disabled = false; botao.textContent = texto; } render(); }
+    return n;
   }
 
   // ---------- Área de trabalho ----------
@@ -262,6 +294,7 @@
     if (!emTrabalho) return;
     const d = despachoAberto(), estado = d?.estado || "Em preparação";
     $("dsp-cab-numero").textContent = d?.numero ? "Despacho " + d.numero : "Novo despacho agrupado";
+    $("dsp-cab-tipo").textContent = /mapa/i.test(d?.tipo || "") ? "DESPACHO AGRUPADO · MAPA DE DESPACHOS" : "DESPACHO AGRUPADO";
     $("dsp-cab-estado").textContent = estado; $("dsp-cab-estado").dataset.estado = estado;
     $("dsp-sujo").hidden = !sujo();
     const et = d ? D.etapa(d) : 0;
@@ -465,27 +498,28 @@
   }
   function etapaResumo(d) {
     const vivas = d.linhas.filter((l) => l.estado !== D.LINHA.retirada), retiradas = d.linhas.filter((l) => l.estado === D.LINHA.retirada);
+    const doMapa = /mapa/i.test(d.tipo || ""), nrDaDespesa = (l) => (l.motivo.match(/despesa:\s*(.+)$/) || [])[1] || "—";
     return h("div", {},
       resumoBarra(vivas),
       h("div.dsp-cronologia", {}, ...[["Despacho", d.data], ["Enviado à Direcção", d.enviadoEm], ["Aprovado" + (d.aprovadoPor ? " por " + d.aprovadoPor : ""), d.aprovadoEm], ["Concluído", d.finalizadoEm]].filter((x) => x[1]).map(([t, v]) => h("div", {}, h("small", {}, t), h("strong", {}, dataPt(v))))),
-      h("div.table-wrap", {}, h("table", {}, h("thead", {}, h("tr", {}, ...["Requisição", "Empresa", "Fornecedor", "Tipo", "Meio", "Referência", "Conta", "Desembolso", "Saída bancária", "Valor"].map((t) => h("th", {}, t)))),
-        h("tbody", {}, ...vivas.map((l) => h("tr", {onclick: () => abrirFicha(l.idDespesa), class: "clicavel"}, h("td", {}, l.requisicao), h("td", {}, pillEmpresa(l.empresa)), h("td", {}, l.fornecedor), h("td", {}, badgeTipo(l.tipoCusto)),
+      h("div.table-wrap", {}, h("table", {}, h("thead", {}, h("tr", {}, ...(doMapa ? ["Nº da despesa"] : []).concat(["Requisição", "Empresa", "Fornecedor", "Tipo", "Meio", "Referência", "Conta", "Desembolso", "Saída bancária", "Valor"]).map((t) => h("th", {}, t)))),
+        h("tbody", {}, ...vivas.map((l) => h("tr", {onclick: () => abrirFicha(l.idDespesa), class: "clicavel"}, doMapa ? h("td", {}, nrDaDespesa(l)) : null, h("td", {}, l.requisicao), h("td", {}, pillEmpresa(l.empresa)), h("td", {}, l.fornecedor), h("td", {}, badgeTipo(l.tipoCusto)),
           h("td", {}, l.meio || "—"), h("td", {}, l.referencia || "—"), h("td", {}, l.conta || "—"), h("td", {}, dataPt(l.dataDesembolso)), h("td", {}, dataPt(l.dataSaida)), h("td.num", {}, mt(l.valor))))))),
       retiradas.length ? h("p.note", {}, retiradas.length + " despesa(s) retirada(s): " + retiradas.map((l) => l.requisicao + (l.motivo ? " (" + l.motivo + ")" : "")).join(", ")) : null);
   }
 
-  // ---------- Instantâneos ----------
+  // ---------- Espontâneos ----------
   function renderInstantaneos() {
-    const agrupados = D.numerosAgrupados(despachos());
-    const lista = registos().filter((r) => r.despacho && !agrupados.has(r.despacho)).sort((a, b) => (b.dataDespacho || "").localeCompare(a.dataDespacho || ""));
+    const agrupados = D.numerosAgrupados(despachos()), despesasAgrupadas = D.despesasAgrupadas(despachos());
+    const lista = registos().filter((r) => r.despacho && !agrupados.has(r.despacho) && !despesasAgrupadas.has(String(r.idDocumento))).sort((a, b) => (b.dataDespacho || "").localeCompare(a.dataDespacho || ""));
     $("dsp-n-instantaneos").textContent = String(lista.length);
     const corpo = $("dsp-inst-corpo");
     put(corpo, ...(lista.length ? lista.slice(0, 500).map((r) => h("tr.clicavel", {onclick: () => abrirFicha(String(r.idDocumento))},
       h("td", {}, h("strong", {}, r.despacho)), h("td", {}, dataPt(r.dataDespacho)), h("td", {}, r.requisicao), h("td", {}, pillEmpresa(r.empresa)), h("td", {}, r.fornecedor),
       h("td", {}, badgeTipo(r.tipoCusto)), h("td.num", {}, mt(r.valor)), h("td", {}, estadoBadge(r.estado)), h("td", {}, r.dataSaida ? dataPt(r.dataSaida) : h("span.dsp-pendente", {}, "Por confirmar")),
       h("td", {}, ctx().abrirDespesa ? h("button.edit-btn", {type: "button", title: "Abrir a despesa", onclick: (e) => { e.stopPropagation(); ctx().abrirDespesa(r.id); }}, "👁") : null)))
-      : [h("tr", {}, h("td", {colSpan: 10, class: "empty"}, "Sem despachos instantâneos na última consulta."))]));
-    $("dispatch-info").textContent = lista.length > 500 ? "A mostrar 500 de " + lista.length + "." : lista.length + " despacho(s) instantâneo(s).";
+      : [h("tr", {}, h("td", {colSpan: 10, class: "empty"}, "Sem despachos espontâneos na última consulta."))]));
+    $("dispatch-info").textContent = lista.length > 500 ? "A mostrar 500 de " + lista.length + "." : lista.length + " despacho(s) espontâneo(s).";
   }
 
   // ---------- Saldos ----------
@@ -562,6 +596,6 @@
   window.addEventListener("beforeunload", (e) => { if (sujo()) { e.preventDefault(); e.returnValue = ""; } });
   document.addEventListener("tes:contexto", render);
   document.querySelectorAll('[data-view="despachos"]').forEach((b) => b.addEventListener("click", () => setTimeout(render, 0)));
-  window.TES_DESPACHOS_UI = Object.freeze({render, abrirFicha});
+  window.TES_DESPACHOS_UI = Object.freeze({render, abrirFicha, criarDoMapa: () => criarDoMapa(null, true)});
   render();
 })();

@@ -42,6 +42,9 @@
  *                       pagamentos: tblPagamentos das despesas novas (só acrescenta IDs que não existem);
  *                       historico: tbl_MapaDespachos (cada linha do mapa e a despesa a que ficou ligada);
  *                       saldos: tbl_SaldosMapa (saldo inicial, saídas e remanescente por conta e dia).
+ *  base.despachos_historico — despachos agrupados do histórico do mapa (um por dia com 2+ despesas): tbl_Despachos
+ *                       (Tipo «Agrupado (mapa)», nº DES-AAAA-NNNN atribuído aqui) e tbl_DespachoLinhas. Não altera
+ *                       Lançamentos (cada despesa mantém o seu nº). Despachos já criados (ID_Despacho) são ignorados.
  *
  * Cria as tabelas na primeira utilização (folhas BM_*). Valida tudo antes de escrever; não apaga facturas nem recibos.
  * Exclusão mútua: o Power Automate não permite limitar a simultaneidade de um fluxo com resposta HTTP síncrona, por isso
@@ -103,7 +106,7 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const digitos = (v: unknown) => texto(v).replace(/\D/g, "").replace(/^0+/, "");
 const cent = (v: unknown) => Math.round(Number(v) * 100);
 const LIMITE = 1500, LIMITE_MOV = 2500, RESERVA_MS = 150000;
-const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa"];
+const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico"];
 
 function texto(v: unknown): string { return v === null || v === undefined ? "" : String(v).trim(); }
 // "aaaa-mm-dd" (ou data-hora ISO) → número de série do Excel; outros valores ficam como vêm.
@@ -477,6 +480,13 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
   }
   if (r.operacao === "base.despacho") {
     const res = despacho(workbook, p, r);
+    if (res.codigo !== "OK") return fim(res.codigo, res.mensagem);
+    r.sucesso = true;
+    return fim("OK", res.mensagem);
+  }
+
+  if (r.operacao === "base.despachos_historico") {
+    const res = despachosHistorico(workbook, p, r);
     if (res.codigo !== "OK") return fim(res.codigo, res.mensagem);
     r.sucesso = true;
     return fim("OK", res.mensagem);
@@ -935,3 +945,54 @@ function importarMapa(workbook: ExcelScript.Workbook, p: Registo, r: Resultado):
     historico.length + " linha(s) do mapa, " + saldos.length + " saldo(s)" + (r.duplicados ? "; " + r.duplicados + " já importada(s)" : "") + "." };
 }
 const hojeAno = () => new Date().toISOString().slice(0, 4);
+
+// ---------- Despachos agrupados do histórico do mapa ----------
+function despachosHistorico(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codigo: string; mensagem: string } {
+  const lista = Array.isArray(p.despachos) ? (p.despachos as Registo[]) : [];
+  if (!lista.length || lista.length > 300) return { codigo: "PEDIDO_INVALIDO", mensagem: "despachos deve ser uma lista (1 a 300)." };
+  lista.forEach((d, i) => {
+    const ls = Array.isArray(d.linhas) ? (d.linhas as Registo[]) : [];
+    if (texto(d.ID_Despacho).indexOf("MAPA|") !== 0 || !isoData(d.Data_Despacho)) r.erros.push("despacho " + (i + 1) + ": ID_Despacho (MAPA|data) e Data_Despacho obrigatórios");
+    if (ls.length < 2) r.erros.push("despacho " + (i + 1) + ": precisa de 2 ou mais despesas");
+    for (const l of ls) if (!texto(l.ID_Despesa) || !(Number(l.Valor) > 0) || ["Paga", "Aprovada"].indexOf(texto(l.Estado_Linha)) < 0) r.erros.push("despacho " + (i + 1) + ": linha inválida");
+  });
+  if (r.erros.length) return { codigo: "VALIDACAO", mensagem: Array.from(new Set(r.erros)).slice(0, 5).join("; ") };
+  const td = abrir(workbook, "tbl_Despachos", true), tl = abrir(workbook, "tbl_DespachoLinhas", true);
+  if (typeof td === "string" || !td) return { codigo: "ESTRUTURA", mensagem: String(td) };
+  if (typeof tl === "string" || !tl) return { codigo: "ESTRUTURA", mensagem: String(tl) };
+  const despachos = corpo(td).map((l) => objecto(td.cab, l)).filter((d) => texto(d.ID_Despacho));
+  const existentes = new Set(despachos.map((d) => texto(d.ID_Despacho)));
+  const estadoDe = new Map(despachos.map((d) => [texto(d.ID_Despacho), texto(d.Estado)] as [string, string]));
+  const ocupadas = new Set<string>();
+  for (const l of corpo(tl).map((x) => objecto(tl.cab, x))) if (texto(l.Estado_Linha) !== "Retirada" && estadoDe.get(texto(l.ID_Despacho)) !== "Anulado") ocupadas.add(texto(l.ID_Despesa));
+  // Numeração: a seguir ao maior nº em Lançamentos e nos despachos
+  const maxDes = new Map<string, number>();
+  const tlanc = abrir(workbook, "Lançamentos", false);
+  const numeros = despachos.map((d) => texto(d.Nr_Despacho)).concat(tlanc && typeof tlanc !== "string" ? coluna(tlanc, "Nr de Despacho") : []);
+  for (const x of numeros) { const m = texto(x).match(/^DES-(\d{4})-(\d+)$/i); if (m) maxDes.set(m[1], Math.max(maxDes.get(m[1]) ?? 0, Number(m[2]))); }
+  const agora = new Date().toISOString(), novosD: Registo[] = [], novasL: Registo[] = [];
+  for (const d of lista.slice().sort((a, b) => isoData(a.Data_Despacho).localeCompare(isoData(b.Data_Despacho)))) {
+    const id = texto(d.ID_Despacho), dia = isoData(d.Data_Despacho);
+    if (existentes.has(id)) { r.duplicados++; continue; }
+    const ls = (d.linhas as Registo[]).filter((l) => !ocupadas.has(texto(l.ID_Despesa)));
+    if (ls.length < 2) { r.duplicados++; continue; }
+    const ano = dia.slice(0, 4), n = (maxDes.get(ano) ?? 0) + 1; maxDes.set(ano, n);
+    const nr = "DES-" + ano + "-" + String(n).padStart(4, "0");
+    const pagas = ls.every((l) => texto(l.Estado_Linha) === "Paga"), total = ls.reduce((s0, l) => s0 + cent(l.Valor), 0) / 100;
+    const empresas = ls.map((l) => texto(l.Empresa)).filter((e, i, a) => e && a.indexOf(e) === i);
+    novosD.push({ ID_Despacho: id, Nr_Despacho: nr, Tipo: "Agrupado (mapa)", Estado: pagas ? "Finalizado" : "Aprovado", Data_Despacho: dia, Descricao: texto(d.Descricao), Total: total,
+      Total_Aprovado: total, N_Linhas: ls.length, Empresas: empresas.join("; "), Data_Criacao: agora, Data_Envio: dia, Data_Aprovacao: dia, Aprovado_Por: "Mapa de Despachos",
+      Data_Finalizacao: pagas ? (ls.map((l) => isoData(l.Data_Saida)).sort().pop() || dia) : "", Utilizador: texto(p.utilizador), Observacoes: "Importado do Mapa de Despachos", Data_Actualizacao: agora });
+    ls.forEach((l, i) => {
+      ocupadas.add(texto(l.ID_Despesa));
+      novasL.push({ ID_Linha: id + "|" + texto(l.ID_Despesa), ID_Despacho: id, Nr_Despacho: nr, ID_Despesa: texto(l.ID_Despesa), Nr: texto(l.Nr), Requisicao: texto(l.Requisicao),
+        Empresa: texto(l.Empresa), Fornecedor: texto(l.Fornecedor), Tipo_Custo: texto(l.Tipo_Custo), Valor: Number(l.Valor), Ordem: i + 1, Estado_Linha: texto(l.Estado_Linha),
+        Motivo: texto(l.Motivo), ID_Conta: texto(l.ID_Conta), Conta: texto(l.Conta), Banco: texto(l.Banco), Nr_Conta: texto(l.Nr_Conta), Meio_Pagamento: texto(l.Meio_Pagamento),
+        Referencia: texto(l.Referencia), Data_Desembolso: isoData(l.Data_Desembolso), Data_Saida: isoData(l.Data_Saida), Data_Actualizacao: agora });
+    });
+  }
+  acrescentar(td, novosD);
+  acrescentar(tl, novasL);
+  r.novos = novosD.length; r.ligacoes = novasL.length;
+  return { codigo: "OK", mensagem: novosD.length + " despacho(s) agrupado(s) com " + novasL.length + " despesa(s)" + (r.duplicados ? "; " + r.duplicados + " já existiam" : "") + "." };
+}

@@ -1,7 +1,7 @@
 /* Despachos — motor (sem DOM). Navegador: window.TES_DESPACHOS; Node: module.exports (testes).
  *
  * Dois tipos de despacho:
- *  - Instantâneo: uma despesa, emitido na ficha da despesa (fluxo V9 «despacho.registar», já existente).
+ *  - Espontâneo: uma despesa, emitido na ficha da despesa (fluxo V9 «despacho.registar», já existente).
  *  - Agrupado: várias despesas pendentes juntas num despacho, com um ciclo próprio:
  *      Em preparação → Por Aprovar (enviado à Direcção) → Aprovado (o que não foi aprovado é retirado e volta a
  *      Pendente) → Desembolsado (cada saída com meio, conta e nº do cheque / código da transferência) →
@@ -134,6 +134,8 @@
     return (registos || []).filter((r) => chave(r.estado) === "pendente" && !texto(r.despacho) && texto(r.idDocumento) && !ocupadas.has(texto(r.idDocumento)));
   }
   const numerosAgrupados = (despachos) => new Set((despachos || []).map((d) => d.numero).filter(Boolean));
+  // Despesas que pertencem a um despacho agrupado (vivo): não aparecem nos espontâneos, mesmo com nº de despacho próprio
+  const despesasAgrupadas = (despachos) => new Set([...despesasOcupadas(despachos).keys()]);
 
   // ---------- Resumo e etapa ----------
   function resumo(d) {
@@ -284,7 +286,7 @@
   // Saldo do último extracto importado, menos o que já saiu ou vai sair e ainda não aparece no extracto:
   //  - saídas bancárias registadas depois da data do extracto (tblPagamentos confirmados e linhas pagas);
   //  - desembolsos sem saída bancária (cheques emitidos / transferências ordenadas, «em trânsito»);
-  //  - despachos instantâneos «Aguardando Saída» com conta escolhida (comprometido).
+  //  - despachos espontâneos «Aguardando Saída» com conta escolhida (comprometido).
   // Os despachos agrupados aprovados ainda sem desembolso não têm conta: contam no total «por desembolsar».
   function saldosPorConta({contas = [], movimentos = [], pagamentos = [], despachos = [], registos = []} = {}) {
     const porConta = new Map();
@@ -299,7 +301,7 @@
       if (!s || texto(m.Saldo) === "" || !dt) return;
       if (dt > s.dataExtracto || (dt === s.dataExtracto)) { s.dataExtracto = dt; s.saldoExtracto = numero(m.Saldo); }
     });
-    const vistos = new Set();
+    const vistos = new Set(), despesasComPagamento = new Set(pagamentos.map((p) => texto(p.ID_Despesa)).filter(Boolean));
     for (const p of pagamentos) {
       const s = porConta.get(texto(p.ID_Conta));
       if (!s || /anulad|cancelad|estornad/.test(chave(p.Estado_Pagamento))) continue;
@@ -315,7 +317,7 @@
       agrupadas.add(l.idDespesa);
       if (l.estado === LINHA.aprovada) { porDesembolsar += cent(l.valor); continue; }
       const s = porConta.get(l.idConta);
-      if (!s || vistos.has(l.idPagamento)) continue;
+      if (!s || vistos.has(l.idPagamento) || despesasComPagamento.has(l.idDespesa)) continue;
       if (l.estado === LINHA.desembolsada) { s.emTransito += cent(l.valor); s.nTransito++; }
       else if (l.estado === LINHA.paga && s.dataExtracto && l.dataSaida > s.dataExtracto) s.saidasPosExtracto += cent(l.valor);
     }
@@ -351,6 +353,6 @@
   const pedido = (accao, campos) => ({operacao: "base.despacho", accao, id_pedido: (globalThis.crypto?.randomUUID?.() || String(Date.now()) + Math.random()), ...campos});
 
   return Object.freeze({ESTADOS, ETAPAS, LINHA, MEIOS, PALETA, CHAVE_COR, tipoCusto, empresaOficial, coresDaConfiguracao, corDaEmpresa, textoSobre,
-    despachosDaBase, despesasPendentes, despesasOcupadas, numerosAgrupados, resumo, etapa, proximoNumero, validar, aplicar,
+    despachosDaBase, despesasPendentes, despesasOcupadas, despesasAgrupadas, numerosAgrupados, resumo, etapa, proximoNumero, validar, aplicar,
     saldosPorConta, filtrarPendentes, pedido, iso, numero});
 });

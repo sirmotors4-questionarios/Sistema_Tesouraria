@@ -5,7 +5,7 @@ O menu **Despachos** tem três separadores:
 | Separador | Para quê |
 |---|---|
 | **Agrupados** | Várias despesas pendentes num só despacho, com o ciclo Direcção → desembolso → saída bancária |
-| **Instantâneos** | Uma só despesa, emitido na ficha da despesa («Preparar pagamento»), como até aqui |
+| **Espontâneos** | Uma só despesa, emitido na ficha da despesa («Preparar pagamento»), como até aqui |
 | **Saldos das contas** | Saldo do último extracto, menos o que já saiu ou vai sair e ainda não aparece no extracto |
 
 ## Ciclo do despacho agrupado
@@ -43,7 +43,7 @@ O menu **Despachos** tem três separadores:
 | Saídas depois do extracto | Pagamentos confirmados com Data de Saída posterior ao extracto |
 | Em trânsito | Desembolsado (cheque emitido / transferência ordenada) sem saída bancária |
 | **Disponível** | Extracto − saídas depois do extracto − em trânsito |
-| Comprometido | Despachos instantâneos «Aguardando Saída» com conta escolhida |
+| Comprometido | Despachos espontâneos «Aguardando Saída» com conta escolhida |
 | **Previsto** | Disponível − comprometido |
 
 Os despachos agrupados aprovados e ainda sem desembolso não têm conta: aparecem no total «Aprovado por desembolsar». No desembolso, a lista de contas mostra o saldo disponível e o site avisa quando o valor seleccionado o ultrapassa.
@@ -51,7 +51,7 @@ Os despachos agrupados aprovados e ainda sem desembolso não têm conta: aparece
 ## Gravação
 
 - Office Script **TesourariaBaseMae**, operação `base.despacho` (campo `accao`: guardar, enviar, devolver, aprovar, desembolsar, saida, anular) e `base.configurar` (cores). O fluxo TES_BASE_MAE já envia ao script todas as operações `base.*`: basta **actualizar o script no Excel**.
-- Tabelas criadas na primeira utilização: `tbl_Despachos` (folha BM_Despachos) e `tbl_DespachoLinhas` (folha BM_DespachoLinhas). O nº `DES-AAAA-NNNN` é atribuído pelo script, a seguir ao maior nº existente (despachos instantâneos e agrupados).
+- Tabelas criadas na primeira utilização: `tbl_Despachos` (folha BM_Despachos) e `tbl_DespachoLinhas` (folha BM_DespachoLinhas). O nº `DES-AAAA-NNNN` é atribuído pelo script, a seguir ao maior nº existente (despachos espontâneos e agrupados).
 - Na tabela **Lançamentos** só se escrevem valores nos campos do despacho que já existem; a estrutura não muda e as colunas de fórmulas não são tocadas.
 - O script recusa: despesas que já não estão Pendentes ou que já estão noutro despacho, acções fora da etapa, desembolsos sem conta / meio / nº do cheque ou código, e saídas bancárias anteriores ao desembolso. Nada é gravado se houver um erro.
 - **Sem o endpoint da base mãe** (ou em demonstração) o ciclo funciona em **modo local**, só neste navegador, com as mesmas regras; o separador indica o modo.
@@ -98,3 +98,18 @@ Com o mapa de 15/12/2026 e a base desse dia, o resultado é:
 | Novas | 334 | 116,4 M MT | 26 com saída pelo extracto, 308 provisórias, 54 sem conta até se escolher a conta dos rótulos pequenos |
 | Não entram | 113 | | 105 repetidas, 6 propostas, 2 sem valor |
 | Saldos diários | 928 | | |
+
+## Despachos agrupados do mapa
+
+Cada **dia do mapa com duas ou mais despesas** (já existentes ou importadas) passa a ser um **despacho agrupado** do tipo «Agrupado (mapa)». Um dia com uma só despesa fica como despacho **espontâneo**.
+
+- O despacho do dia recebe um **nº próprio** DES-AAAA-NNNN, por ordem de data.
+- Cada despesa **mantém o seu nº** em Lançamentos. No despacho aparece na coluna «Nº da despesa». Lançamentos não é alterada.
+- Estado de cada despesa: «Paga», se está paga na base, com a conta, o meio, a referência e a saída; senão «Aprovada», por desembolsar.
+- Estado do despacho: «Finalizado» se todas estão pagas; senão «Aprovado», e o desembolso e a saída das restantes registam-se no próprio despacho.
+- Os despachos criam-se **automaticamente no fim da importação**. Para um mapa já importado, aparece em «Agrupados» o aviso «Criar N despachos agrupados». O Office Script é `base.despachos_historico` e não repete um dia já criado.
+- O separador «Espontâneos» (antes «Instantâneos») mostra só as despesas com nº de despacho que não pertencem a nenhum despacho agrupado.
+
+Com o mapa e a base de 15/12/2026 o resultado é:
+- **100 despachos agrupados**, com 853 despesas: 65 finalizados e 35 aprovados, que têm 59 despesas ainda por pagar na base;
+- os espontâneos passam de 1221 para 368.

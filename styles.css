@@ -380,3 +380,4 @@ tr.clicavel{cursor:pointer}tr.clicavel:hover td{background:#f8fafc}
 .mapa-tabela th:nth-child(5){width:118px}.mapa-tabela th:nth-child(6){width:130px}.mapa-tabela th:nth-child(7){width:96px}
 .mapa-tabela td.mapa-onde{text-align:left!important;max-width:none}
 .mapa-tabela th{white-space:normal}
+.dsp-mapa-aviso{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
