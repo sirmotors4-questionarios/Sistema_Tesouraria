@@ -73,3 +73,23 @@ test("investigação: percurso de uma despesa e pesquisa", () => {
   assert.deepEqual(K.pesquisar("des-3", REG).map((x) => x.idDocumento), ["E"]);
   assert.deepEqual(K.emFalta(REG[2]), ["categoria"]);
 });
+
+test("regularizações: grupos detectados a partir do estado actual", () => {
+  const regs = [
+    {idDocumento: "P", ...comp, valor: 10, data: "2026-11-01", estado: "Pendente", despacho: "DES-7"},
+    {idDocumento: "A", ...comp, valor: 20, data: "2026-11-01", estado: "Aguardando Saída", despacho: "", dataDespacho: "2026-11-02"},
+    {idDocumento: "S", ...comp, valor: 30, data: "2026-11-01", estado: ""},
+    {idDocumento: "S2", fornecedor: "CFM", valor: null, data: "2026-11-01", estado: "", nr: "226"},
+    {idDocumento: "T", ...comp, valor: 40, data: "2026-05-21", dataDespacho: "2026-04-29", estado: "Pendente"},
+    {idDocumento: "T2", ...comp, valor: 40, data: "2026-11-03", dataDespacho: "2026-10-11", estado: "Pendente"},
+    {idDocumento: "T3", ...comp, valor: 40, data: "2026-10-25", dataDespacho: "2026-01-11", estado: "Pendente"},
+  ];
+  const ds = DS.despachosDaBase([{ID_Despacho: "X", Nr_Despacho: "DES-9", Estado: "Aprovado"}], [{ID_Linha: "1", ID_Despacho: "X", ID_Despesa: "P", Estado_Linha: "Aprovada", Valor: 10}]);
+  const b = {...base(), registos: regs, pagamentos: [], despachos: ds};
+  const g = Object.fromEntries(K.regularizacoes(b, K.avaliar(b)).map((x) => [x.id, x]));
+  assert.deepEqual(g.despacho_pendente.itens.map((i) => i.id), ["P"]);
+  assert.deepEqual(g.atribuir_numero.itens.map((i) => [i.id, i.dataSugerida]), [["A", "2026-11-02"]]);
+  assert.deepEqual(g.definir_pendente.itens.map((i) => [i.id, i.bloqueada]), [["S", false], ["S2", true]]);
+  // T: nenhuma inversão serve; T2: ambígua (requisição ou despacho); T3: só o despacho 11/01 → 01/11
+  assert.deepEqual(g.corrigir_data.itens.map((i) => [i.id, i.campo, i.para]), [["T3", "Data de Despacho", "2026-11-01"]]);
+});

@@ -536,3 +536,12 @@ tr.clicavel{cursor:pointer}tr.clicavel:hover td{background:#f8fafc}
 @media(max-width:800px){.cf-topo{grid-template-columns:1fr}.cf-porque{grid-template-columns:1fr}}
 .gf-tip[hidden]{display:none}
 .cf-etapa{min-width:130px}
+.cf-reg{background:#fff;border:1px solid #e8edf2;border-left:4px solid #6a4ce2;border-radius:12px;padding:16px 18px;margin-bottom:14px}
+.cf-reg.ok{border-left-color:#16a34a;color:#166b46}
+.cf-reg>header{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:8px}.cf-reg>header p{margin:3px 0 0;font-size:12px}
+.cf-reg-g{border:1px solid #eef2f6;border-radius:9px;margin-bottom:6px}
+.cf-reg-cab{width:100%;display:grid;grid-template-columns:1fr auto auto;gap:14px;align-items:center;background:none;border:0;font:inherit;text-align:left;padding:10px 12px;cursor:pointer}
+.cf-reg-cab:hover,.cf-reg-g.aberta .cf-reg-cab{background:#f8fafc}.cf-reg-cab>span:nth-child(2){font-weight:700;white-space:nowrap}
+.cf-reg-corpo{padding:4px 14px 14px}
+.cf-reg-corpo input[type=date]{width:auto;padding:5px 8px;font-size:12.5px}
+.cf-tab tr.bloq td{color:#94a3b8}

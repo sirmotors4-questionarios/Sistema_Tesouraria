@@ -15,7 +15,7 @@
   const hoje = () => new Date().toLocaleDateString("en-CA");
   const NIVEL = {critico: ["⛔", "Crítico"], atencao: ["⚠", "Atenção"], info: ["ℹ", "Informação"]};
   const PERIODOS = {tudo: "Desde o início", ano: "Este ano", semestre: "Últimos 6 meses", trimestre: "Últimos 3 meses", mes: "Este mês"};
-  const st = {periodo: "tudo", dominio: "", aberta: "", busca: "", rasto: "", cache: null, chaveCache: ""};
+  const st = {rg: "", rgSel: new Map(), rgDatas: {}, rgAut: "", rgOcupado: false, periodo: "tudo", dominio: "", aberta: "", busca: "", rasto: "", cache: null, chaveCache: ""};
 
   function periodo() {
     const h = hoje(), a = Number(h.slice(0, 4)), m = Number(h.slice(5, 7));
@@ -45,7 +45,7 @@
     let x;
     try { x = resultado(); } catch (e) { $("cf-conteudo").innerHTML = `<div class="dsp-vazio"><strong>Não foi possível avaliar.</strong><p>${esc(e.message)}</p></div>`; return; }
     $("cf-barra").innerHTML = `<div class="gf-seg" role="group" aria-label="Período">${Object.entries(PERIODOS).map(([k, n]) => `<button type="button" data-cf-periodo="${k}" class="${st.periodo === k ? "on" : ""}" aria-pressed="${st.periodo === k}">${esc(n)}</button>`).join("")}</div>`;
-    $("cf-conteudo").innerHTML = [topo(x), caminho(x), dominios(x), regras(x), `<div class="gf-grelha">`, tendencia(x), investigacao(x), `</div>`].join("");
+    $("cf-conteudo").innerHTML = [topo(x), caminho(x), regularizarHtml(x), dominios(x), regras(x), `<div class="gf-grelha">`, tendencia(x), investigacao(x), `</div>`].join("");
   }
   function topo(x) {
     const r = x.r, cor = r.indice >= 90 ? "#16a34a" : r.indice >= 75 ? "#f2a600" : "#dc3c3d";
@@ -63,6 +63,49 @@
         <li class="cf-etapa"><b>${i + 1}</b><strong>${esc(p.nome)}</strong><span>${p.n} · ${esc(compacto(p.valor))} MT</span><i style="width:${pctE}%"></i><small>${pctE}%</small></li>`;
     }).join("")}</ol>${x.f.saltos.pagoSemDespacho ? `<p class="cf-salto">⛔ ${x.f.saltos.pagoSemDespacho} despesa(s) pagas <b>sem despacho</b> (${esc(mt(x.f.saltos.valorPagoSemDespacho))}) — saltaram a aprovação. <button type="button" class="cf-link" data-cf-regra="D1">Ver</button></p>` : ""}</section>`;
   }
+  // ---------- Regularizar ----------
+  function regularizarHtml(x) {
+    const gs = K.regularizacoes(x.b, x.r).filter((g) => g.itens.length);
+    if (!gs.length) return `<section class="cf-reg ok"><strong>✓ Nada a regularizar</strong> — todos os registos seguem o ciclo.</section>`;
+    const gravavel = ctx().ligado() && ctx().escritaDisponivel?.();
+    return `<section class="cf-reg"><header><div><h3>Regularizar</h3><p>Registos fora do ciclo que o sistema corrige por si, um tipo de cada vez. Cada correcção é validada no Office Script contra o estado actual e fica anotada.</p></div>${gravavel ? "" : `<span class="dsp-pendente">Ligue a base com o endpoint da base mãe para gravar.</span>`}</header>
+      ${gs.map((g) => {
+        const aberto = st.rg === g.id, sel = st.rgSel.get(g.id) || new Set(g.itens.filter((i) => !i.bloqueada).map((i) => i.id));
+        if (!st.rgSel.has(g.id)) st.rgSel.set(g.id, sel);
+        const nSel = g.itens.filter((i) => sel.has(i.id) && !i.bloqueada).length;
+        return `<article class="cf-reg-g ${aberto ? "aberta" : ""}"><button type="button" class="cf-reg-cab" data-rg-abrir="${g.id}" aria-expanded="${aberto}"><strong>${esc(g.titulo)}</strong><span>${g.itens.length} · ${esc(compacto(g.valor))} MT</span><span class="gf-btn">${aberto ? "Fechar" : "Rever e corrigir"}</span></button>
+          ${aberto ? `<div class="cf-reg-corpo"><p class="note">${esc(g.explicacao)}</p>
+            ${g.pedeAutorizacao ? `<label class="dsp-inline">Autorizado por <input id="rg-aut" value="${esc(st.rgAut)}" placeholder="Nome e cargo de quem autorizou"></label>` : ""}
+            <div class="table-wrap"><table class="pg-tabela cf-tab"><thead><tr><th><input type="checkbox" data-rg-todos="${g.id}" ${nSel === g.itens.filter((i) => !i.bloqueada).length ? "checked" : ""} aria-label="Todas"></th><th>Referência</th><th>Fornecedor</th><th>Detalhe</th>${g.pedeData ? `<th>${esc(g.pedeData)}</th>` : ""}<th class="num">Valor</th><th></th></tr></thead><tbody>
+            ${g.itens.map((i) => `<tr class="${i.bloqueada ? "bloq" : ""}"><td>${i.bloqueada ? "—" : `<input type="checkbox" data-rg-sel="${g.id}|${esc(i.id)}" ${sel.has(i.id) ? "checked" : ""}>`}</td><td><strong>${esc(i.ref)}</strong>${i.nr ? `<br><small>Nr ${esc(i.nr)}</small>` : ""}</td><td>${esc(i.descricao)}<br><small>${esc(i.empresa)}</small></td>
+              <td>${esc(i.detalhe || (i.bloqueada ? "" : ""))}${i.bloqueada ? `<br><small class="neg">Complete no Excel (linha Nr ${esc(i.nr || "?")})</small>` : ""}</td>
+              ${g.pedeData ? `<td><input type="date" data-rg-data="${esc(i.id)}" value="${esc(st.rgDatas[i.id] || i.dataSugerida || "")}"></td>` : ""}<td class="num">${esc(mt(i.valor))}</td>
+              <td>${ctx().registos().some((r) => String(r.idDocumento) === i.id) ? `<button type="button" class="gf-btn" data-cf-rastrear="${esc(i.id)}">Investigar</button>` : ""}</td></tr>`).join("")}</tbody></table></div>
+            <div class="gf-links"><button type="button" class="btn btn-primary" data-rg-exec="${g.id}" ${!gravavel || !nSel || st.rgOcupado ? "disabled" : ""}>${st.rgOcupado ? "A gravar…" : "Regularizar " + nSel + " seleccionada(s)"}</button></div></div>` : ""}</article>`;
+      }).join("")}</section>`;
+  }
+  async function executarRegularizacao(gid) {
+    const x = resultado(), g = K.regularizacoes(x.b, x.r).find((y) => y.id === gid);
+    if (!g || st.rgOcupado) return;
+    const sel = st.rgSel.get(gid) || new Set(), itens = g.itens.filter((i) => sel.has(i.id) && !i.bloqueada);
+    if (!itens.length) return;
+    if (g.pedeAutorizacao && !st.rgAut.trim()) { alert("Indique quem autorizou os pagamentos."); return; }
+    if (g.pedeData && itens.some((i) => !(st.rgDatas[i.id] || i.dataSugerida))) { alert("Indique a data em todas as seleccionadas."); return; }
+    if (!confirm(g.titulo + "\n\nRegularizar " + itens.length + " despesa(s)? A alteração fica anotada e é validada contra o estado actual.")) return;
+    st.rgOcupado = true; render();
+    try {
+      const nome = (() => { try { return JSON.parse(localStorage.getItem("sir.tesouraria.despachos.aprovador.v1") || '""'); } catch { return ""; } })();
+      let pedido;
+      if (g.operacao === "base.registar_saida") pedido = {operacao: "base.registar_saida", saidas: itens.map((i) => ({ID_Despesa: i.id, Data_Saida: st.rgDatas[i.id] || i.dataSugerida}))};
+      else pedido = {operacao: "base.regularizar", accao: g.accao, autorizado_por: st.rgAut.trim(), itens: itens.map((i) => ({ID_Despesa: i.id, Data_Despacho: st.rgDatas[i.id] || i.dataSugerida || "", Campo: i.campo, De: i.de, Para: i.para}))};
+      const r = await ctx().escrever({...pedido, id_pedido: crypto.randomUUID(), utilizador: nome});
+      await Promise.all([ctx().recarregarBase?.(), ctx().recarregarDespesas?.()]);
+      st.rgSel.delete(gid); st.cache = null;
+      alert(r?.mensagem || "Regularizado.");
+    } catch (e) { alert("Não gravado: " + e.message); }
+    finally { st.rgOcupado = false; render(); avisos(); }
+  }
+
   function dominios(x) {
     return `<div class="cf-dominios">${x.r.dominios.map((d) => `<button type="button" class="cf-dom ${st.dominio === d.id ? "on" : ""}" data-cf-dominio="${d.id}" aria-pressed="${st.dominio === d.id}">
       <span class="cf-dom-nome">${esc(d.nome)}</span><strong class="${d.indice < 75 ? "neg" : d.indice < 90 ? "med" : "bom"}">${d.indice}%</strong>
@@ -168,7 +211,21 @@
     else if (b.dataset.cfAbrir) ctx().abrirDespesa?.(b.dataset.cfAbrir);
     else if (b.dataset.cfVer) { st.dominio = b.dataset.cfVer; st.aberta = ""; document.querySelector('[data-view="conformidade"]')?.click(); setTimeout(() => { render(); window.scrollTo({top: 0}); }, 0); }
   });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-rg-abrir],[data-rg-exec]");
+    if (!b) return;
+    if (b.dataset.rgAbrir) { st.rg = st.rg === b.dataset.rgAbrir ? "" : b.dataset.rgAbrir; render(); }
+    else executarRegularizacao(b.dataset.rgExec);
+  });
+  document.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.dataset?.rgSel) { const [g, id] = [t.dataset.rgSel.slice(0, t.dataset.rgSel.indexOf("|")), t.dataset.rgSel.slice(t.dataset.rgSel.indexOf("|") + 1)]; const s = st.rgSel.get(g) || new Set(); t.checked ? s.add(id) : s.delete(id); st.rgSel.set(g, s); render(); }
+    else if (t.dataset?.rgTodos) { const x = resultado(), g = K.regularizacoes(x.b, x.r).find((y) => y.id === t.dataset.rgTodos); st.rgSel.set(g.id, new Set(t.checked ? g.itens.filter((i) => !i.bloqueada).map((i) => i.id) : [])); render(); }
+    else if (t.dataset?.rgData) st.rgDatas[t.dataset.rgData] = t.value;
+    else if (t.id === "rg-aut") st.rgAut = t.value;
+  });
   document.addEventListener("input", (e) => {
+    if (e.target.id === "rg-aut") { st.rgAut = e.target.value; return; }
     if (e.target.id !== "cf-busca") return;
     st.busca = e.target.value; st.rasto = "";
     const pos = e.target.selectionStart; render();

@@ -330,10 +330,53 @@
       || (nums.length >= 3 && String(Math.round(num(r.valor))).includes(nums))).slice(0, limite);
   }
 
+  /* Regularizações possíveis: registos fora do ciclo que o sistema sabe corrigir, um tipo de cada vez.
+   * Cada grupo: {id, titulo, explicacao, accao (base.regularizar) | operacao, itens:[{id, ref, descricao, valor, ...}]} */
+  function regularizacoes(base, res) {
+    const regs = base.registos || [];
+    const linhaDe = new Map();
+    for (const d of base.despachos || []) if (d.estado !== "Anulado") for (const l of d.linhas) if (l.estado !== "Retirada") linhaDe.set(l.idDespesa, {d, l});
+    const item = (r, extra = {}) => ({id: texto(r.idDocumento), ref: [r.requisicao && "Req. " + r.requisicao, texto(r.despacho)].filter(Boolean).join(" · ") || texto(r.idDocumento).slice(0, 14),
+      descricao: texto(r.fornecedor) || "(sem fornecedor)", empresa: texto(r.empresa), valor: num(r.valor), data: iso(r.data), ...extra});
+    const ids = (regra) => new Set((res.regras.find((g) => g.id === regra)?.ocorrencias || []).map((o) => o.id));
+    const inv = (d) => { const m = d && d.match(/^(\d{4})-(\d{2})-(\d{2})$/); return m && Number(m[3]) <= 12 ? m[1] + "-" + m[3] + "-" + m[2] : ""; };
+    const ordem = (a, b, c) => (!a || !b || dias(b, a) >= -1) && (!b || !c || dias(c, b) >= -1);
+    const trocadas = [];
+    for (const r of regs.filter((x) => ids("L5").has(texto(x.idDocumento)))) {
+      const d = iso(r.data), dd = iso(r.dataDespacho), ds = iso(r.dataSaida);
+      // Só quando uma única inversão põe a ordem certa (se várias servem, a correcção é ambígua: fica para análise)
+      const cs = [["Data", d, () => ordem(inv(d), dd, ds)], ["Data de Despacho", dd, () => ordem(d, inv(dd), ds)], ["Data de Saída", ds, () => ordem(d, dd, inv(ds))]]
+        .filter(([, v, ok]) => v && inv(v) && inv(v) !== v && ok());
+      const c = cs.length === 1 ? cs[0] : null;
+      if (c) trocadas.push(item(r, {campo: c[0], de: c[1], para: inv(c[1]), detalhe: c[0] + ": " + c[1].split("-").reverse().join("/") + " → " + inv(c[1]).split("-").reverse().join("/")}));
+    }
+    const grupos = [
+      {id: "despacho_pendente", accao: "despacho_pendente", titulo: "Pendentes com nº de despacho num despacho agrupado aprovado",
+        explicacao: "Vieram do Mapa de Despachos já despachadas, mas a despesa ficou Pendente. Passam a «Aguardando Saída» no seu despacho; depois regista-se a saída em Pagamentos e Saídas.",
+        itens: regs.filter((r) => chave(r.estado) === "pendente" && texto(r.despacho) && linhaDe.get(texto(r.idDocumento))?.l.estado === "Aprovada").map((r) => item(r, {detalhe: "Despacho agrupado " + linhaDe.get(texto(r.idDocumento)).d.numero}))},
+      {id: "atribuir_numero", accao: "atribuir_numero", pedeData: "Data do despacho", titulo: "Aguardando saída sem nº de despacho",
+        explicacao: "Foram despachadas sem número: recebem um nº DES novo com a data do despacho indicada.",
+        itens: regs.filter((r) => chave(r.estado) === "aguardando saida" && !texto(r.despacho) && !linhaDe.has(texto(r.idDocumento))).map((r) => item(r, {dataSugerida: iso(r.dataDespacho) || iso(r.data)}))},
+      {id: "regularizar_pago", accao: "regularizar_pago", pedeAutorizacao: true, titulo: "Pagas sem despacho",
+        explicacao: "Saltaram a aprovação. A regularização dá-lhes um nº de despacho (Finalizado) e regista nas observações quem autorizou o pagamento.",
+        itens: regs.filter((r) => ids("D1").has(texto(r.idDocumento))).map((r) => item(r, {dataSugerida: iso(r.dataSaida) || iso(r.data)}))},
+      {id: "definir_pendente", accao: "definir_pendente", titulo: "Despesas sem estado",
+        explicacao: "Foram lançadas fora do ciclo (directamente no Excel). As que têm valor, fornecedor e empresa passam a Pendente; as outras têm de ser completadas no Excel (linha indicada).",
+        itens: regs.filter((r) => !texto(r.estado)).map((r) => item(r, {bloqueada: !(num(r.valor) > 0 && texto(r.fornecedor) && texto(r.empresa)), detalhe: !(num(r.valor) > 0) ? "sem valor" : !texto(r.empresa) ? "sem empresa" : !texto(r.fornecedor) ? "sem fornecedor" : "", nr: texto(r.nr)}))},
+      {id: "pago_sem_saida", operacao: "base.registar_saida", pedeData: "Data da saída bancária", titulo: "Pagas sem data de saída",
+        explicacao: "Sem data de saída o pagamento não entra nos saldos nem na conciliação. Indique a data em que saiu do banco.",
+        itens: regs.filter((r) => ids("L3").has(texto(r.idDocumento))).map((r) => item(r, {dataSugerida: iso(r.dataDespacho) || iso(r.data)}))},
+      {id: "corrigir_data", accao: "corrigir_data", titulo: "Datas com o dia e o mês trocados",
+        explicacao: "A ordem requisição → despacho → saída só fica certa invertendo o dia e o mês de uma das datas (erro típico do Excel). A correcção fica anotada nas observações.",
+        itens: trocadas},
+    ];
+    return grupos.map((g) => ({...g, valor: r2(g.itens.reduce((s, x) => s + x.valor, 0))}));
+  }
+
   // Dados obrigatórios de uma despesa para ser despachada (o mesmo critério da regra L1 e do Office Script)
   function emFalta(r) {
     return [["fornecedor", r.fornecedor], ["empresa", r.empresa], ["categoria", r.categoria], ["tipo de custo", r.tipoCusto], ["valor", num(r.valor) > 0 ? "x" : ""]].filter(([, x]) => !texto(x)).map(([n]) => n);
   }
 
-  return Object.freeze({emFalta, DOMINIOS, REGRAS, REGRA, GRAV, avaliar, fluxo, tendencia, rastrear, pesquisar, iso});
+  return Object.freeze({regularizacoes, emFalta, DOMINIOS, REGRAS, REGRA, GRAV, avaliar, fluxo, tendencia, rastrear, pesquisar, iso});
 });

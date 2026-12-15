@@ -30,10 +30,26 @@ Despesas, Despachos, Pagamentos e Saídas, Bancos e Extractos e Conciliação mo
 
 ## O que o sistema impede
 
+- **Lançar despesas fora do ciclo (formulário ligado).** A despesa nasce sempre **Pendente**: o campo Estado já não aparece no formulário. A categoria e o tipo de custo passam a obrigatórios. Fornecedor, categoria, tipo de custo e empresa têm de existir nos Cadastros, quando estes estão carregados. Se já houver uma despesa do mesmo fornecedor e valor, com 5 dias ou menos de diferença, o sistema pede confirmação antes de gravar.
 - **Despachar despesas incompletas.** Uma despesa sem fornecedor, empresa, categoria ou tipo de custo não pode ser **enviada à Direcção**. O ecrã dos Despachos marca o cartão com «⚑ Incompleta: falta …» e recusa o envio. O Office Script recusa-o também, com o código `INCOMPLETA`, mesmo que o pedido venha de fora do site.
 - **Já existente — despesas pendentes:** não se regista a saída bancária de despesas ainda Pendentes (por despachar).
 - **Já existente — despachos agrupados:** as despesas de despachos agrupados ainda por pagar registam-se no despacho.
 - **Já existente — pagamentos:** não se duplicam pagamentos.
+
+## Regularizar
+
+O painel «Regularizar», na Conformidade, junta os registos fora do ciclo que o sistema sabe corrigir. Para cada tipo mostra a lista, o valor e a explicação. Pode escolher os registos um a um. O Office Script grava a correcção com a operação `base.regularizar` e volta a verificar o estado actual de cada despesa: se alguma já mudou entretanto, recusa o pedido.
+
+| Grupo | Correcção |
+|---|---|
+| Pendentes com nº num despacho agrupado aprovado | Passam a «Aguardando Saída» (`despacho_pendente`). |
+| Aguardando saída sem nº de despacho | Recebem um nº DES novo, com a data de despacho indicada (`atribuir_numero`). |
+| Pagas sem despacho | Recebem um nº de despacho. As observações registam quem autorizou o pagamento, que é obrigatório indicar (`regularizar_pago`). |
+| Despesas sem estado | Passam a Pendente se tiverem valor, fornecedor e empresa (`definir_pendente`). As restantes têm de ser completadas no Excel, na linha Nr indicada. |
+| Pagas sem data de saída | Recebem a data da saída bancária (`base.registar_saida`). |
+| Datas com o dia e o mês trocados | Só entram quando exactamente uma inversão põe a ordem requisição → despacho → saída certa. O script aceita apenas a inversão exacta do valor actual, e as observações registam a correcção (`corrigir_data`). |
+
+Nenhuma regularização apaga registos nem altera a estrutura da tabela Lançamentos: só escreve valores em campos que já existem.
 
 ## Regras
 
