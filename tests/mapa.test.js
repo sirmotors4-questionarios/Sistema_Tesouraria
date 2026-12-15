@@ -76,3 +76,23 @@ test("conta do rótulo deduzida das despesas já registadas (≥3 e 60%), e a es
   const p3 = M.plano(M.lerMapa(g), {registos: regs, contas: CONTAS, mapaContas: {"BANCO-Z": ""}});
   assert.equal(p3.novas[0].ID_Conta, "", "«sem conta» escolhido no ecrã");
 });
+
+test("histórico do mapa: um despacho agrupado por dia com 2+ despesas; dia com uma fica espontâneo", () => {
+  const hist = [
+    {Data: "2026-12-02", Linha: 5, Situacao: "existente", ID_Despesa: "A", Valor: 100, Fornecedor: "F1"},
+    {Data: "2026-12-02", Linha: 6, Situacao: "nova", ID_Despesa: "B", Valor: 50, Fornecedor: "F2", Data_Saida: "2026-12-03"},
+    {Data: "2026-12-02", Linha: 7, Situacao: "repetida", ID_Despesa: "", Valor: 50},
+    {Data: "2026-12-03", Linha: 9, Situacao: "nova", ID_Despesa: "C", Valor: 70},
+    {Data: "2026-12-04", Linha: 12, Situacao: "existente", ID_Despesa: "D", Valor: 10}, {Data: "2026-12-04", Linha: 13, Situacao: "existente", ID_Despesa: "E", Valor: 20},
+  ];
+  const registos = [{idDocumento: "A", estado: "Pago", valor: 100, despacho: "DES-2026-0001", idConta: "CV", dataSaida: "2026-12-02", meio: "Cheque", referencia: "123"},
+    {idDocumento: "B", estado: "Pago", valor: 50, despacho: "DES-2026-0002"}, {idDocumento: "D", estado: "Aguardando Saída", valor: 10, despacho: "DES-2026-0003"}, {idDocumento: "E", estado: "Pago", valor: 20}];
+  const g = M.despachosDoHistorico(hist, {registos, contas: CONTAS});
+  assert.deepEqual(g.map((d) => d.ID_Despacho), ["MAPA|2026-12-02", "MAPA|2026-12-04"]);
+  assert.deepEqual(g[0].linhas.map((l) => [l.ID_Despesa, l.Estado_Linha, l.Data_Saida]), [["A", "Paga", "2026-12-02"], ["B", "Paga", "2026-12-03"]]);
+  assert.equal(g[0].linhas[0].Conta, "Banco X - Teste");
+  assert.match(g[0].linhas[0].Motivo, /DES-2026-0001/);
+  assert.equal(g[1].linhas[0].Estado_Linha, "Aprovada", "despesa ainda a aguardar saída");
+  assert.equal(M.despachosDoHistorico(hist, {registos, existentes: new Set(["MAPA|2026-12-02"])}).length, 1, "não cria o mesmo dia duas vezes");
+  assert.equal(M.despachosDoHistorico(hist, {registos, agrupadas: new Set(["A"])}).length, 1, "despesa já agrupada noutro despacho não conta");
+});

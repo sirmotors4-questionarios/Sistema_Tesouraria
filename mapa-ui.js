@@ -152,9 +152,11 @@
       barra().style.width = "100%";
       txt().textContent = "A actualizar as despesas…";
       await Promise.all([ctx().recarregarBase?.(), ctx().recarregarDespesas?.()]);
+      txt().textContent = "A criar os despachos agrupados (um por dia do mapa)…";
+      const agrupados = (await window.TES_DESPACHOS_UI?.criarDoMapa?.()) || 0;
       st.gravando = false;
       calcular();
-      $("mapa-estado").textContent = "Importação concluída: " + tot.novos + " despesa(s) nova(s), " + tot.alterados + " completada(s), " + tot.pagamentos + " pagamento(s)" + (tot.duplicados ? ", " + tot.duplicados + " já existiam" : "") + ".";
+      $("mapa-estado").textContent = "Importação concluída: " + tot.novos + " despesa(s) nova(s), " + tot.alterados + " completada(s), " + tot.pagamentos + " pagamento(s)" + (tot.duplicados ? ", " + tot.duplicados + " já existiam" : "") + (agrupados ? ", " + agrupados + " despacho(s) agrupado(s)" : "") + ".";
     } catch (e) {
       st.gravando = false; render();
       $("mapa-estado").textContent = "Importação interrompida: " + e.message + " Os lotes anteriores ficaram gravados; pode repetir (não duplica).";

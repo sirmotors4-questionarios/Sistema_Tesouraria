@@ -121,3 +121,9 @@ test("pendentes: pesquisa, filtro por empresa e tipo, ordem por prioridade", () 
   assert.deepEqual(D.filtrarPendentes(p, {texto: "forn c"}).map((r) => r.idDocumento), ["D3"]);
   assert.deepEqual(D.filtrarPendentes(p, {ordem: "valor"}).map((r) => r.idDocumento), ["D2", "D1", "D3"]);
 });
+
+test("despesas agrupadas: as linhas vivas de despachos agrupados (mesmo com nº próprio) saem dos espontâneos", () => {
+  const ds = D.despachosDaBase([{ID_Despacho: "M1", Nr_Despacho: "DES-2026-0100", Estado: "Finalizado"}, {ID_Despacho: "M2", Estado: "Anulado"}],
+    [{ID_Linha: "1", ID_Despacho: "M1", ID_Despesa: "A", Estado_Linha: "Paga"}, {ID_Linha: "2", ID_Despacho: "M1", ID_Despesa: "B", Estado_Linha: "Retirada"}, {ID_Linha: "3", ID_Despacho: "M2", ID_Despesa: "C"}]);
+  assert.deepEqual([...D.despesasAgrupadas(ds)], ["A"]);
+});

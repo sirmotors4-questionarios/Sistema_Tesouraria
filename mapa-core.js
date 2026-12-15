@@ -270,5 +270,40 @@
     };
   }
 
-  return Object.freeze({lerMapa, plano, resolverConta, dataCelula, rotulo, referencia});
+  /* Despachos agrupados do histórico do mapa: cada dia do mapa com duas ou mais despesas (já existentes ou importadas) é
+   * um despacho agrupado; um dia com uma só despesa fica como despacho espontâneo. Cada despesa mantém o seu nº de
+   * despacho em Lançamentos; o despacho do dia recebe um nº próprio (atribuído pelo Office Script).
+   * historico: tbl_MapaDespachos; registos: despesas do site; agrupadas: Set de ID_Despesa já em despachos agrupados;
+   * existentes: Set de ID_Despacho já criados. */
+  function despachosDoHistorico(historico, {registos = [], contas = [], agrupadas = new Set(), existentes = new Set()} = {}) {
+    const porId = new Map(registos.map((r) => [texto(r.idDocumento), r]));
+    const porDia = new Map();
+    for (const h of historico || []) {
+      const sit = texto(h.Situacao), id = texto(h.ID_Despesa), dia = isoDe(h.Data);
+      if ((sit !== "existente" && sit !== "nova") || !id || !dia) continue;
+      porDia.set(dia, (porDia.get(dia) || []).concat([h]));
+    }
+    const out = [];
+    for (const [dia, hs] of [...porDia].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const idDesp = "MAPA|" + dia;
+      const unicas = hs.filter((h, i) => hs.findIndex((x) => texto(x.ID_Despesa) === texto(h.ID_Despesa)) === i);
+      if (unicas.length < 2 || existentes.has(idDesp)) continue;
+      const linhas = unicas.filter((h) => !agrupadas.has(texto(h.ID_Despesa))).sort((a, b) => Number(a.Linha) - Number(b.Linha)).map((h) => {
+        const r = porId.get(texto(h.ID_Despesa)) || {};
+        const idConta = texto(r.idConta) || texto(h.ID_Conta), c = (contas || []).find((x) => texto(x.ID_Conta) === idConta);
+        const pago = chave(r.estado) === "pago" || (!r.estado && texto(h.Situacao) === "nova");
+        const saida = isoDe(r.dataSaida) || isoDe(h.Data_Saida);
+        return {ID_Despesa: texto(h.ID_Despesa), Nr: texto(r.nr), Requisicao: texto(r.requisicao), Empresa: texto(r.empresa), Fornecedor: texto(r.fornecedor) || texto(h.Fornecedor),
+          Tipo_Custo: texto(r.tipoCusto), Valor: Number(r.valor) || Number(h.Valor) || 0, Estado_Linha: pago ? "Paga" : "Aprovada",
+          ID_Conta: pago ? idConta : "", Conta: pago && c ? texto(c.Designacao_Conta) : pago ? texto(r.banco) : "", Banco: pago && c ? texto(c.Banco) : "", Nr_Conta: pago && c ? texto(c.Numero_Conta) : "",
+          Meio_Pagamento: pago ? texto(r.meio) : "", Referencia: pago ? texto(r.referencia) : "", Data_Desembolso: pago ? dia : "", Data_Saida: pago ? saida || dia : "",
+          Motivo: "Nº de despacho da despesa: " + (texto(r.despacho) || texto(h.Nr_Despacho) || "—")};
+      });
+      if (linhas.length < 2) continue;
+      out.push({ID_Despacho: idDesp, Data_Despacho: dia, Descricao: "Mapa de Despachos " + dia.slice(8, 10) + "/" + dia.slice(5, 7) + "/" + dia.slice(0, 4), linhas});
+    }
+    return out;
+  }
+
+  return Object.freeze({despachosDoHistorico, lerMapa, plano, resolverConta, dataCelula, rotulo, referencia});
 });
