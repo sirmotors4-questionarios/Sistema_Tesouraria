@@ -323,7 +323,8 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     const PER = /^\d{4}-(0[1-9]|1[0-2])$/, perDe = (x: Registo) => texto(x.periodo) || periodo;
     if (!grupo || !empresa || !PER.test(periodo) || (!ss.length && !ls.length) || ss.length > LIMITE || ls.length > LIMITE || !Array.isArray(ms) || !ms.length || ms.length > LIMITE)
       return fim("VALIDACAO", "Grupo, empresa, período, movimentos e salários ou lançamentos são obrigatórios.");
-    const ids = new Set<string>(), movIds = new Set(ms.map(v=>texto(v)));
+    // Atenção: o Office Scripts compila para ES5; um for…of sobre Set/Map não itera (a soma ficava 0). Usar listas.
+    const ids = new Set<string>(), movIds = new Set(ms.map(v=>texto(v))), movLista: string[] = Array.from(movIds);
     const norm = (v: unknown) => texto(v).normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
     let total = 0;
     for (const x of ss) {
@@ -343,7 +344,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     const valorLanc = new Map<string, number>();
     if (ls.length) {
       const ds = despesasSalariais(workbook, ls.map((l) => ({ tipo: texto(l.Tipo_Documento), id: texto(l.ID_Documento) })));
-      for (const k of lancChaves) {
+      for (const k of Array.from(lancChaves)) {
         if (!ds.salariais.has(k)) return fim("VALIDACAO", "Só lançamentos da categoria Salário entram aqui: " + k.replace("|", " ") + ".");
         const v = ds.valor.get(k);
         if (v === undefined || v <= 0) return fim("VALIDACAO", "Valor do lançamento não encontrado: " + k.replace("|", " ") + ".");
@@ -366,7 +367,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     const banco = new Map<string,Registo>();
     corpo(tm).forEach(l=>{const m=objecto(tm.cab,l);if(movIds.has(texto(m.ID_Movimento)))banco.set(texto(m.ID_Movimento),m);});
     let soma=0;
-    for(const id of movIds){
+    for(const id of movLista){
       const m=banco.get(id);
       if(!m || !contasEmpresa.has(texto(m.ID_Conta)) || !Number.isSafeInteger(cent(m.Valor)) || cent(m.Valor)>=0)
         return fim("VALIDACAO","Movimento inexistente, não debitado ou de outra empresa.");
@@ -394,7 +395,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     const novos: Registo[]=[], agora=new Date().toISOString(), util=texto(p.utilizador);
     const repartir = (itens: {doc:string; valor:number}[], linha: (m: Registo, mov: string, i: number, v: number, primeira: boolean) => Registo) => {
       let j=0, restante=itens.length?itens[0].valor:0; const usados=new Set<number>();
-      for(const id of movIds){
+      for(const id of movLista){
         const m=banco.get(id) as Registo; let saldo=-cent(m.Valor);
         while(saldo>0 && j<itens.length){
           const v=Math.min(saldo,restante); novos.push(linha(m,id,j,v,!usados.has(j))); usados.add(j);
