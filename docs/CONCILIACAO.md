@@ -227,3 +227,23 @@ Nos 3 656 movimentos gravados das 7 contas, 1 480 dos que ficavam sem correspond
 ## Fechos TPA / VD
 
 O separador apresenta candidatos de créditos com «Fecho», excluindo comissões, agrupados por conta e terminal. A soma de uma sequência de fechos deve corresponder exactamente ao total de uma VD/VDS importada em tbl_Faturas; a data final deve estar dentro da tolerância da VD. O utilizador confirma a empresa, terminal e período. Não há conciliação automática destes grupos nesta versão. Cada movimento fica ligado à mesma VD com apenas a sua parcela, sem duplicação do total. Desfazer um movimento de uma VD desfaz o grupo completo. Instale a versão correspondente do Office Script TesourariaBaseMae antes de gravar. Valide com os extractos reais antes de publicar.
+
+## Salários: individuais, agrupados e por escalão
+
+No separador **Salários** da Conciliação, os salários do RH (consulta `conciliacao_salarios`) são comparados com os débitos da empresa que estão por conciliar. Todas as propostas ficam por confirmar.
+
+**Formas de pagamento reconhecidas**
+
+| Forma | Quando é proposta |
+|---|---|
+| Unitário por beneficiário | Uma transferência por trabalhador, com o nome ou o NIB no descritivo e o mesmo valor |
+| Unitário por valor / colectivo | N transferências de salário, no singular, para N salários do mesmo valor |
+| **Lote — escalão(ões)** | Um débito em lote (BULK, massa, lote) ou com «salários» ou «escalão» no descritivo paga exactamente 1 a 3 blocos inteiros «mês × escalão» |
+| **Aprovisionamento — escalão(ões)** | O mesmo, com um débito de aprovisionamento da conta salários |
+| **Lote em vários débitos** | 2 ou 3 débitos salariais do mesmo dia somam exactamente um bloco |
+| Bulk remanescente / parcial | O lote é igual a todos os salários restantes, ou a um único subconjunto deles |
+| **Manual** | O utilizador escolhe os salários (um escalão inteiro ou salários soltos) e os débitos. Só grava quando os totais são iguais |
+
+**Escalão.** O escalão vem da coluna do RH (`escalao` / `Escalão`; aceita «1», «1º», «1º Escalão», «Primeiro», «II»). Quando o descritivo do banco cita escalões ou meses (por exemplo «2º escalão Agosto, 1º escalão Outubro»), só são aceites combinações com esses escalões e meses. Se o RH não enviar o escalão, cada bloco é o mês inteiro.
+
+**Vários meses.** «Juntar outros meses» carrega mais períodos da mesma empresa, para os lotes que pagam escalões de meses diferentes. Cada salário fica gravado com o seu período (`Periodo_RH`). O Office Script `banco.conciliar_salarios` aceita `periodo` por salário e continua a exigir que o total dos salários seja igual ao total dos débitos.
