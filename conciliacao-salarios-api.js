@@ -13,7 +13,11 @@ async function pedidoRH(payload){
   const code=Object.hasOwn(known,b?.codigo_erro)?b.codigo_erro:Object.keys(known).find(k=>known[k]===msg)||(msg.startsWith("Colunas em falta: ")? "RH_COLUNAS_AUSENTES":"");
   let d=b?.diagnostico;if(!d&&raw.includes(" | Diagnostico: "))try{d=JSON.parse(raw.split(" | Diagnostico: ")[1])}catch{}
   const counts=["linhas","autorizadas","excluidas_empresa","periodo_invalido","finalizados","outros","sem_empresa"].filter(k=>Number.isSafeInteger(d?.[k])&&d[k]>=0).map(k=>k+": "+d[k]).join(" · ");
-  throw Error(payload.action+" (HTTP "+r.status+"): "+(code?code+" — "+known[code]:safe.includes(msg)?msg:"Resposta recusada ou sem diagnóstico reconhecido.")+(counts?" · "+counts:""));
+  // Erro não catalogado: mostra o código RH_… e a mensagem do script limpa (sem endereços, e-mails, NIB/contas, valores longos)
+  const codigoNovo=!code&&/^RH_[A-Z0-9_]{2,40}$/.test(String(b?.codigo_erro||""))?String(b.codigo_erro):"";
+  const limpa=String(msg||"").replace(/https?:\/\/\S+/g,"[endereço]").replace(/[\w.+-]+@[\w.-]+/g,"[e-mail]").replace(/\d{9,}/g,"[nº]").replace(/\s+/g," ").trim().slice(0,200);
+  const texto=code?code+" — "+known[code]:safe.includes(msg)?msg:(codigoNovo||limpa)?"Recusado pelo RH"+(codigoNovo?" ("+codigoNovo+")":"")+(limpa?": "+limpa:"")+".":"Resposta recusada ou sem diagnóstico reconhecido.";
+  throw Error(payload.action+" (HTTP "+r.status+"): "+texto+(counts?" · "+counts:""));
  }
  return b;
 }
