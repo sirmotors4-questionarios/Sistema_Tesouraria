@@ -567,3 +567,4 @@ tr.clicavel{cursor:pointer}tr.clicavel:hover td{background:#f8fafc}
 .rh-chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
 .rh-chip{padding:3px 10px;border-radius:999px;background:#eef2f6;color:#475569;font-size:12px;font-weight:600}
 .rh-chip.ok{background:#dcfce7;color:#166b46}.rh-chip.dif{background:#fee2e2;color:#b42318}
+.rh-erro-linha{margin-top:6px;max-width:420px;padding:6px 9px;border-radius:6px;background:#fee2e2;color:#991b1b;font-size:12px;line-height:1.35;white-space:normal}

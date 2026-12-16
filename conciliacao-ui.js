@@ -663,20 +663,26 @@
     }catch(e){if(v===rhVersao){status.textContent=e.message;desenharResultado();}}finally{buttons.forEach(b=>b.disabled=false);}
   }
   async function gravarRH(i,b){ return gravarGrupoRH(rhResultado?.grupos[i],b); }
+  // Erros da gravação salarial: no topo do painel, junto ao botão e numa janela de aviso
+  function erroRH(msg,b){
+    $("rh-salary-status").textContent=msg;
+    if(b){b.parentElement?.querySelector(".rh-erro-linha")?.remove();const s=document.createElement("div");s.className="rh-erro-linha";s.setAttribute("role","alert");s.textContent=msg;b.insertAdjacentElement("afterend",s);}
+    alert("Não gravado.\n\n"+msg);
+  }
   async function gravarGrupoRH(g,b){
     const empresa=rhResultado?.empresa, sal=g?.salarios||[], lanc=g?.lancamentos||[], periodo=sal[0]?.periodo||rhResultado?.periodo;
     if(!g||estado.desactualizado||!escrita())return;
     const livres=new Set(estado.resultado.bancoSemPar), base=idsBase();
-    if(!g.movimentos.every(m=>livres.has(m.id)&&m.idBase&&base.has(m.idBase))) { $("rh-salary-status").textContent="Movimentos já associados ou não gravados. Recalcule.";return; }
+    if(!g.movimentos.every(m=>livres.has(m.id)&&m.idBase&&base.has(m.idBase))) { erroRH("Movimentos já associados ou não gravados na base mãe. Recalcule a conciliação e sincronize de novo.",b);return; }
     const cmp=rhCore.comparar({salarios:sal,lancamentos:lanc,movimentos:g.movimentos});
-    if(!cmp.ok){$("rh-salary-status").textContent=cmp.erro;return;}
+    if(!cmp.ok){erroRH(cmp.erro,b);return;}
     // Os débitos são validados no livro pelo valor da base mãe: confirmar antes de enviar
     const naBase=new Map(T("tbl_MovimentosBancarios").map(l=>[String(l.ID_Movimento),C.numero(l.Valor)]));
     const totalBase=Math.round(g.movimentos.reduce((n,m)=>n-(naBase.get(String(m.idBase))??NaN)*100,0));
-    if(!Number.isFinite(totalBase)||totalBase!==Math.round(cmp.totais.banco*100)){$("rh-salary-status").textContent="O valor dos débitos na base mãe ("+(Number.isFinite(totalBase)?mt(totalBase/100):"movimento não encontrado")+") difere do ecrã ("+mt(cmp.totais.banco)+"). Recarregue a base e volte a sincronizar.";return;}
+    if(!Number.isFinite(totalBase)||totalBase!==Math.round(cmp.totais.banco*100)){erroRH("O valor dos débitos na base mãe ("+(Number.isFinite(totalBase)?mt(totalBase/100):"movimento não encontrado")+") difere do ecrã ("+mt(cmp.totais.banco)+"). Recarregue a base e volte a sincronizar.",b);return;}
     if(!confirm("Confirma o grupo salarial «"+g.tipo+"», empresa "+empresa+"?\n\nBanco: "+mt(cmp.totais.banco)+" MT ("+g.movimentos.length+" débito(s))"+(sal.length?"\nRH: "+mt(cmp.totais.rh)+" MT ("+sal.length+" salários)":"")+(lanc.length?"\nLançamentos de salário: "+mt(cmp.totais.lancamentos)+" MT ("+lanc.length+")":"")+"\n\nCorrespondências colectivas não comprovam beneficiários individualmente."))return;
-    b.disabled=true;
-    const status=$("rh-salary-status");
+    b.disabled=true;b.parentElement?.querySelector(".rh-erro-linha")?.remove();
+    const status=$("rh-salary-status");status.textContent="A gravar o grupo «"+g.tipo+"»…";
     try{
       await ctx().escrever({operacao:"banco.conciliar_salarios",id_pedido:crypto.randomUUID(),id_grupo:g.id,empresa,periodo,metodo:g.tipo,salarios:sal,
         lancamentos:lanc.map(l=>({Tipo_Documento:l.tipo,ID_Documento:l.idDocumento,Documento:(l.descricao||l.fornecedor||"").slice(0,120)})),movimentos:g.movimentos.map(m=>m.idBase)});
@@ -688,7 +694,7 @@
       executar();estado.tab="salarios";desenharResultado();avisarBancos();
       await sincronizarRH(false); // volta a comparar com o RH em cache: o grupo gravado sai das listas
       status.textContent="Grupo «"+g.tipo+"» gravado ("+mt(cmp.totais.banco)+" MT). "+status.textContent;
-    }catch(e){status.textContent=e.message;b.disabled=false;}
+    }catch(e){b.disabled=false;erroRH(e.message,b);}
   }
   // ---------- Escalões, lançamentos de salário e grupo manual (comparação RH × lançamentos × banco) ----------
   let rhSel={sal:new Set(),lanc:new Set(),mov:new Set()};
