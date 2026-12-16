@@ -800,11 +800,16 @@
     const n = soDigitos(numero);
     return n ? contas.filter((c) => String(c.ID_Conta) !== String(conta?.ID_Conta) && soDigitos(c.Numero_Conta ?? c["Nº de Conta"]) === n) : [];
   }
-  function pagamentosParaConciliar(registos, {conta = "", idConta = "", banco = "", designacao = "", contaPartilhada = false, de = "", ate = "", toleranciaDias = 5} = {}) {
+  // Lançamentos da categoria Salário(s): só se conciliam no separador Salários (com o RH e por escalão).
+  const eSalario = (categoria) => /^salari/.test(chaveTexto(categoria));
+  // salarios: "excluir" (por omissão: conciliação geral), "so" (separador Salários) ou "todos"
+  function pagamentosParaConciliar(registos, {conta = "", idConta = "", banco = "", designacao = "", contaPartilhada = false, de = "", ate = "", toleranciaDias = 5, salarios = "excluir"} = {}) {
     const kConta = soAlfa(conta), kBanco = chaveTexto(banco), kDesig = soAlfa(designacao);
     const margem = (iso, d) => (iso ? new Date(Date.parse(iso) + d * 86400000).toISOString().slice(0, 10) : "");
     const ini = margem(de, -toleranciaDias), fim = margem(ate, toleranciaDias), iniCheque = margem(de, -TOLERANCIA_CHEQUE);
     return registos.filter((r) => {
+      if (salarios === "excluir" && eSalario(r.categoria)) return false;
+      if (salarios === "so" && !eSalario(r.categoria)) return false;
       const estado = chaveTexto(r.estado);
       if (estado !== "pago" && estado !== "aguardando saida") return false;
       const valor = Number(r.valor);
@@ -827,7 +832,7 @@
       return true;
     }).map((r) => ({id: String(r.id), idDocumento: String(r.idDocumento || ""), tipo: "despesa", valor: Number(r.valor), data: r.dataSaida || "", dataPrevista: r.dataDespacho || "",
       referencia: r.referencia || "", meio: r.meio || "", cheque: eCheque(r.meio) ? soDigitos(r.referencia) : "", despacho: r.despacho || "", requisicao: r.requisicao || "", fornecedor: r.fornecedor || "",
-      estado: r.estado, conta: r.conta || "", banco: r.banco || "", empresa: r.empresa || ""}));
+      estado: r.estado, conta: r.conta || "", banco: r.banco || "", empresa: r.empresa || "", categoria: r.categoria || "", descricao: r.descricao || "", observacoes: r.observacoes || ""}));
   }
 
   // Pagamentos a partir da tblPagamentos (registo de cada saída de dinheiro: Data_Pagamento, ID_Conta, Meio_Pagamento,
@@ -847,7 +852,8 @@
         valor: numero(p.Valor_Pagamento), dataSaida: iso(p.Data_Pagamento) || d.dataSaida || "", dataDespacho: d.dataDespacho || "",
         referencia: texto(p.Referencia_Transaccao) || d.referencia || "", meio: texto(p.Meio_Pagamento) || d.meio || "",
         idConta: texto(p.ID_Conta) || d.idConta || "", conta: d.conta || "", banco: d.banco || "",
-        requisicao: d.requisicao || "", fornecedor: d.fornecedor || "", despacho: d.despacho || "", empresa: d.empresa || ""};
+        requisicao: d.requisicao || "", fornecedor: d.fornecedor || "", despacho: d.despacho || "", empresa: d.empresa || "",
+        categoria: d.categoria || "", descricao: d.descricao || "", observacoes: d.observacoes || ""};
     });
     const meta = new Map(linhas.map((l) => [l.id, l]));
     return pagamentosParaConciliar(linhas, opcoes).map((p) => ({...p, tipo: "pagamento", idDespesa: meta.get(p.id)?.idDespesa || ""}));
@@ -1013,7 +1019,7 @@
     return new Intl.NumberFormat("pt-PT", {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(Number(n) || 0);
   }
 
-  return Object.freeze({numero, data, campoDoCabecalho, detectarCabecalho, matrizParaMovimentos, linhasPdfParaMatriz,
+  return Object.freeze({eSalario, numero, data, campoDoCabecalho, detectarCabecalho, matrizParaMovimentos, linhasPdfParaMatriz,
     textoParaMovimentos, validar, pontuar, conciliar, pagamentosParaConciliar, resumo, relatorio, csv, formatar, CAMPOS,
     idsMovimentos, nomePadronizado, contaDoFicheiro, mesmaConta, movimentosParaBase, movimentosDaBase, pagamentosDaTabela,
     codigoRecibo, reciboDasColunas, chaveRecibo, familiaRecibo, reciboNoTexto, numeroDaConta, contasComMesmoNumero,

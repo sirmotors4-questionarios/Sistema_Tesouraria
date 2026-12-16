@@ -313,16 +313,18 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
   }
 
   if (r.operacao === "banco.conciliar_salarios") {
-    // Um grupo completo, gravado numa só tabela. Valores RH são um snapshot confirmado pelo operador;
-    // cada salário pode trazer o seu período («periodo»): um lote pode pagar escalões de meses diferentes.
-    // o livro da Tesouraria não tem acesso ao RH para autenticar estes valores independentemente.
-    const ss = p.salarios as Registo[], ms = p.movimentos as unknown[];
+    // Um grupo completo, gravado numa só tabela: salários do RH e/ou lançamentos da categoria Salário (pagamento ou
+    // despesa) contra os débitos do banco. Cada lado escolhido tem de somar exactamente o total dos débitos.
+    // Cada salário pode trazer o seu período («periodo»): um lote pode pagar escalões de meses diferentes.
+    // Os valores RH são um snapshot confirmado pelo operador (o livro não tem acesso ao RH para os autenticar).
+    const ss = (Array.isArray(p.salarios) ? p.salarios : []) as Registo[], ms = p.movimentos as unknown[];
+    const ls = (Array.isArray(p.lancamentos) ? p.lancamentos : []) as Registo[];
     const empresa = texto(p.empresa), periodo = texto(p.periodo), grupo = texto(p.id_grupo), metodo = texto(p.metodo);
     const PER = /^\d{4}-(0[1-9]|1[0-2])$/, perDe = (x: Registo) => texto(x.periodo) || periodo;
-    if (!grupo || !empresa || !PER.test(periodo) || !Array.isArray(ss) || !ss.length || ss.length > LIMITE || !Array.isArray(ms) || !ms.length || ms.length > LIMITE)
-      return fim("VALIDACAO", "Grupo, empresa, período, salários e movimentos são obrigatórios.");
+    if (!grupo || !empresa || !PER.test(periodo) || (!ss.length && !ls.length) || ss.length > LIMITE || ls.length > LIMITE || !Array.isArray(ms) || !ms.length || ms.length > LIMITE)
+      return fim("VALIDACAO", "Grupo, empresa, período, movimentos e salários ou lançamentos são obrigatórios.");
     const ids = new Set<string>(), movIds = new Set(ms.map(v=>texto(v)));
-    const norm = (v: unknown) => texto(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+    const norm = (v: unknown) => texto(v).normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
     let total = 0;
     for (const x of ss) {
       const id = texto(x.id_lancamento), v = cent(x.salario_liquido);
@@ -330,14 +332,37 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
         return fim("VALIDACAO", "Lançamento salarial inválido ou repetido.");
       ids.add(id); total += v;
     }
+    // Lançamentos da Tesouraria (categoria Salário): o valor é o do livro, não o do pedido
+    const lancChaves = new Set<string>();
+    for (const l of ls) {
+      const t = texto(l.Tipo_Documento), k = t + "|" + texto(l.ID_Documento);
+      if ((t !== "pagamento" && t !== "despesa") || !texto(l.ID_Documento) || lancChaves.has(k)) return fim("VALIDACAO", "Lançamento de salário inválido ou repetido.");
+      lancChaves.add(k);
+    }
+    let totalLanc = 0;
+    const valorLanc = new Map<string, number>();
+    if (ls.length) {
+      const ds = despesasSalariais(workbook, ls.map((l) => ({ tipo: texto(l.Tipo_Documento), id: texto(l.ID_Documento) })));
+      for (const k of lancChaves) {
+        if (!ds.salariais.has(k)) return fim("VALIDACAO", "Só lançamentos da categoria Salário entram aqui: " + k.replace("|", " ") + ".");
+        const v = ds.valor.get(k);
+        if (v === undefined || v <= 0) return fim("VALIDACAO", "Valor do lançamento não encontrado: " + k.replace("|", " ") + ".");
+        valorLanc.set(k, v); totalLanc += v;
+      }
+    }
     if (movIds.size !== ms.length || movIds.has("")) return fim("VALIDACAO", "Movimentos repetidos ou vazios.");
     const tm = abrir(workbook,"tbl_MovimentosBancarios",false), tc = abrir(workbook,"tbl_ConciliacaoBancaria",true);
     if (!tm || typeof tm === "string" || !tc || typeof tc === "string") return fim("ESTRUTURA","Movimentos ou conciliações indisponíveis.");
     const contas = workbook.getTable("tblContas");
     if (!contas) return fim("ESTRUTURA","Cadastro de contas indisponível.");
-    const cv = contas.getRange().getValues(), ch = cv[0].map(v=>String(v)), ci = ch.indexOf("ID_Conta"), ce = ch.indexOf("Empresa") >= 0 ? ch.indexOf("Empresa") : ch.indexOf("Nome_Empresa");
-    if (ci < 0 || ce < 0) return fim("VALIDACAO","Cadastro de contas sem identificação da empresa.");
-    const contasEmpresa = new Set(cv.slice(1).filter(l=>norm(l[ce])===norm(empresa)).map(l=>texto(l[ci])));
+    // Empresa da conta: coluna Empresa/Nome_Empresa ou, no cadastro normalizado, ID_Empresa → tblEmpresas.Nome_Empresa
+    const cv = contas.getRange().getValues(), ch = cv[0].map(v=>String(v)), ci = ch.indexOf("ID_Conta");
+    const ce = ch.indexOf("Empresa") >= 0 ? ch.indexOf("Empresa") : ch.indexOf("Nome_Empresa"), cie = ch.indexOf("ID_Empresa");
+    const nomeEmpresa = new Map<string,string>(), te = workbook.getTable("tblEmpresas");
+    if (te) { const ev = te.getRange().getValues(), eh = ev[0].map(v=>String(v)), a = eh.indexOf("ID_Empresa"), b = eh.indexOf("Nome_Empresa"); if (a >= 0 && b >= 0) ev.slice(1).forEach(l=>nomeEmpresa.set(texto(l[a]), texto(l[b]))); }
+    if (ci < 0 || (ce < 0 && (cie < 0 || !nomeEmpresa.size))) return fim("VALIDACAO","Cadastro de contas sem identificação da empresa.");
+    const empresaDe = (l: (string|number|boolean)[]) => ce >= 0 && texto(l[ce]) ? texto(l[ce]) : nomeEmpresa.get(texto(l[cie])) ?? "";
+    const contasEmpresa = new Set(cv.slice(1).filter(l=>norm(empresaDe(l))===norm(empresa)).map(l=>texto(l[ci])));
     const banco = new Map<string,Registo>();
     corpo(tm).forEach(l=>{const m=objecto(tm.cab,l);if(movIds.has(texto(m.ID_Movimento)))banco.set(texto(m.ID_Movimento),m);});
     let soma=0;
@@ -347,34 +372,44 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
         return fim("VALIDACAO","Movimento inexistente, não debitado ou de outra empresa.");
       soma-=cent(m.Valor);
     }
-    if(soma!==total)return fim("VALIDACAO","Total salarial diferente do total dos débitos.");
+    if(ss.length && soma!==total)return fim("VALIDACAO","Total salarial diferente do total dos débitos.");
+    if(ls.length && soma!==totalLanc)return fim("VALIDACAO","Total dos lançamentos de salário diferente do total dos débitos.");
     const existentes=corpo(tc).map(l=>objecto(tc.cab,l));
     const anteriores=existentes.filter(l=>texto(l.ID_Grupo_Salarial)===grupo);
     if(anteriores.length){
-      const am=new Set(anteriores.map(l=>texto(l.ID_Movimento))), ad=new Set(anteriores.map(l=>texto(l.ID_Documento)));
-      const av=anteriores.reduce((n,l)=>n+cent(l.Valor),0);
+      const sal=anteriores.filter(l=>texto(l.Tipo_Documento)==="salario"), lan=anteriores.filter(l=>texto(l.Tipo_Documento)!=="salario");
+      const am=new Set(anteriores.map(l=>texto(l.ID_Movimento))), ad=new Set(sal.map(l=>texto(l.ID_Documento)));
       const anterioresSalarios = new Map<string,number>();
-      anteriores.forEach(l=>anterioresSalarios.set(texto(l.ID_Documento),(anterioresSalarios.get(texto(l.ID_Documento))??0)+cent(l.Valor)));
-      if(am.size===movIds.size&&ad.size===ids.size&&av===total&&Array.from(movIds).every(id=>am.has(id))&&ss.every(x=>anterioresSalarios.get(texto(x.id_lancamento))===cent(x.salario_liquido))&&anteriores.every(l=>texto(l.Tipo_Documento)==="salario"&&norm(l.Empresa_RH)===norm(empresa)&&ss.some(x=>texto(x.id_lancamento)===texto(l.ID_Documento)&&perDe(x)===texto(l.Periodo_RH)))){
+      sal.forEach(l=>anterioresSalarios.set(texto(l.ID_Documento),(anterioresSalarios.get(texto(l.ID_Documento))??0)+cent(l.Valor)));
+      const lanAnt=new Set(lan.map(l=>texto(l.Tipo_Documento)+"|"+texto(l.ID_Documento)));
+      if(am.size===movIds.size&&ad.size===ids.size&&Array.from(movIds).every(id=>am.has(id))&&ss.every(x=>anterioresSalarios.get(texto(x.id_lancamento))===cent(x.salario_liquido))&&sal.every(l=>norm(l.Empresa_RH)===norm(empresa)&&ss.some(x=>texto(x.id_lancamento)===texto(l.ID_Documento)&&perDe(x)===texto(l.Periodo_RH)))&&lanAnt.size===lancChaves.size&&Array.from(lancChaves).every(k=>lanAnt.has(k))){
         r.sucesso=true; r.duplicados=anteriores.length; return fim("OK","Grupo salarial já gravado.");
       }
       return fim("CONFLITO","Identificador de grupo já utilizado com outros dados.");
     }
-    if(existentes.some(l=>movIds.has(texto(l.ID_Movimento))||(texto(l.Tipo_Documento)==="salario"&&ids.has(texto(l.ID_Documento)))))
-      return fim("CONFLITO","Movimento ou lançamento salarial já conciliado. Actualize a base.");
-    // Repartição contabilística determinística em cêntimos; para grupos colectivos não comprova a identidade individual.
-    const novos: Registo[]=[]; let j=0, restante=cent(ss[0].salario_liquido);
-    for(const id of movIds){
-      const m=banco.get(id) as Registo; let saldo=-cent(m.Valor);
-      while(saldo>0){
-        const x=ss[j], v=Math.min(saldo,restante), doc=texto(x.id_lancamento);
-        novos.push({ID_Conciliacao:"salario|"+JSON.stringify([doc,id]),ID_Movimento:id,Tipo_Documento:"salario",ID_Documento:doc,Documento:texto(x.codigo)+" · "+texto(x.nome),Valor:v/100,Data_Banco:m.Data_Movimento,Valor_Banco:m.Valor,Descritivo_Banco:m.Descricao,Conta:m.Conta,Metodo:"salarial confirmado",Motivos:metodo+"; repartição contabilística, não prova individual",ID_Grupo_Salarial:grupo,Empresa_RH:empresa,Periodo_RH:perDe(x),Codigo_RH:texto(x.codigo),Valor_Salario_RH:cent(x.salario_liquido)/100,Utilizador:texto(p.utilizador),Data_Importacao:new Date().toISOString()});
-        saldo-=v; restante-=v; if(!restante){j++;restante=j<ss.length?cent(ss[j].salario_liquido):0;}
+    if(existentes.some(l=>movIds.has(texto(l.ID_Movimento))||(texto(l.Tipo_Documento)==="salario"&&ids.has(texto(l.ID_Documento)))||lancChaves.has(texto(l.Tipo_Documento)+"|"+texto(l.ID_Documento))))
+      return fim("CONFLITO","Movimento, salário ou lançamento já conciliado. Actualize a base.");
+    // Repartição contabilística determinística em cêntimos (cada lado pelos débitos); não comprova a identidade individual.
+    const novos: Registo[]=[], agora=new Date().toISOString(), util=texto(p.utilizador);
+    const repartir = (itens: {doc:string; valor:number}[], linha: (m: Registo, mov: string, i: number, v: number, primeira: boolean) => Registo) => {
+      let j=0, restante=itens.length?itens[0].valor:0; const usados=new Set<number>();
+      for(const id of movIds){
+        const m=banco.get(id) as Registo; let saldo=-cent(m.Valor);
+        while(saldo>0 && j<itens.length){
+          const v=Math.min(saldo,restante); novos.push(linha(m,id,j,v,!usados.has(j))); usados.add(j);
+          saldo-=v; restante-=v; if(!restante){j++;restante=j<itens.length?itens[j].valor:0;}
+        }
       }
-    }
+    };
+    const comum = (m: Registo, mov: string, v: number) => ({ID_Movimento:mov,Valor:v/100,Data_Banco:m.Data_Movimento,Valor_Banco:m.Valor,Descritivo_Banco:m.Descricao,Conta:m.Conta,Metodo:"salarial confirmado",ID_Grupo_Salarial:grupo,Empresa_RH:empresa,Utilizador:util,Data_Importacao:agora});
+    if (ss.length) repartir(ss.map(x=>({doc:texto(x.id_lancamento),valor:cent(x.salario_liquido)})), (m,mov,i,v)=>{const x=ss[i],doc=texto(x.id_lancamento);
+      return {...comum(m,mov,v),ID_Conciliacao:"salario|"+JSON.stringify([doc,mov]),Tipo_Documento:"salario",ID_Documento:doc,Documento:texto(x.codigo)+" · "+texto(x.nome),Motivos:metodo+"; repartição contabilística, não prova individual",Periodo_RH:perDe(x),Codigo_RH:texto(x.codigo),Valor_Salario_RH:cent(x.salario_liquido)/100};});
+    if (ls.length) { const lista=Array.from(lancChaves); repartir(lista.map(k=>({doc:k,valor:valorLanc.get(k) as number})), (m,mov,i,v,primeira)=>{const k=lista[i],l=ls.find(x=>texto(x.Tipo_Documento)+"|"+texto(x.ID_Documento)===k) as Registo;
+      return {...comum(m,mov,v),ID_Conciliacao:primeira?k:k+"@"+mov,Tipo_Documento:texto(l.Tipo_Documento),ID_Documento:texto(l.ID_Documento),Documento:texto(l.Documento).slice(0,120),Motivos:metodo+(ss.length?"; lançamento de salário do grupo (o débito está também repartido pelos salários do RH)":"; lançamento de salário"),Periodo_RH:periodo};}); }
     acrescentar(tc,novos);r.sucesso=true;r.ligacoes=novos.length;r.novos=novos.length;
     return fim("OK","Grupo salarial gravado.");
   }
+
 
   if (r.operacao === "banco.conciliar") {
     const ligs = p.ligacoes as Registo[], agora = new Date().toISOString(), utilizador = texto(p.utilizador);
@@ -398,6 +433,11 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
       if (soma !== banco) r.erros.push("movimento " + k + ": a soma dos documentos (" + soma / 100 + ") difere do valor do banco (" + banco / 100 + ")");
     });
     if (r.erros.length) return fim("VALIDACAO", r.erros.slice(0, 5).join("; ") + (r.erros.length > 5 ? " (e mais " + (r.erros.length - 5) + ")" : ""));
+    const docsDesp = ligs.filter((l) => texto(l.Tipo_Documento) === "pagamento" || texto(l.Tipo_Documento) === "despesa").map((l) => ({ tipo: texto(l.Tipo_Documento), id: texto(l.ID_Documento) }));
+    if (docsDesp.length) {
+      const ds = despesasSalariais(workbook, docsDesp);
+      if (ds.salariais.size) return fim("SALARIO", ds.salariais.size + " lançamento(s) da categoria Salário (ex.: " + Array.from(ds.salariais)[0].replace("|", " ") + "): concilie-os no separador Salários.");
+    }
     const tm = abrir(workbook, "tbl_MovimentosBancarios", false);
     if (typeof tm === "string") return fim("ESTRUTURA", tm);
     const naBase = new Set(tm ? coluna(tm, "ID_Movimento") : []);
@@ -687,6 +727,30 @@ const isoData = (v: unknown): string => {
 };
 
 // Localiza as despesas na tabela Lançamentos (ID_Despesa; «NR-<n>» pelo Nr). Só leitura.
+// Despesas da categoria Salário(s) referidas por pagamentos (ID_Pagamento → ID_Despesa) ou directamente (ID_Despesa / NR-…).
+// Só se conciliam no separador Salários (banco.conciliar_salarios).
+function despesasSalariais(workbook: ExcelScript.Workbook, docs: { tipo: string; id: string }[]): { salariais: Set<string>; despesaDe: Map<string, string>; valor: Map<string, number>; erro: string } {
+  const despesaDe = new Map<string, string>(), salariais = new Set<string>(), valor = new Map<string, number>();
+  const pags = docs.filter((d) => d.tipo === "pagamento");
+  if (pags.length) {
+    const tp = abrir(workbook, "tblPagamentos", false);
+    if (tp && typeof tp !== "string") { const [ip, idp, vp] = colunas(tp, ["ID_Pagamento", "ID_Despesa", "Valor_Pagamento"]); ip.forEach((id, i) => { if (id) { despesaDe.set("pagamento|" + id, idp[i]); valor.set("pagamento|" + id, cent(vp[i])); } }); }
+  }
+  for (const d of docs) if (d.tipo === "despesa") despesaDe.set("despesa|" + d.id, d.id);
+  const tl = abrir(workbook, "Lançamentos", false);
+  if (typeof tl === "string" || !tl) return { salariais, despesaDe, valor, erro: tl ? String(tl) : "" };
+  const norm = (v: unknown) => texto(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const cat = new Map<string, string>(), val = new Map<string, number>();
+  const ids = coluna(tl, "ID_Despesa"), cats = coluna(tl, "Categoria"), vals = coluna(tl, "Valor"), nrs = tl.cab.indexOf("Nr") >= 0 ? coluna(tl, "Nr") : [];
+  ids.forEach((id, i) => { if (id) { cat.set(id, cats[i]); val.set(id, cent(vals[i])); } });
+  nrs.forEach((nr, i) => { if (nr) { cat.set("NR-" + nr, cats[i]); val.set("NR-" + nr, cent(vals[i])); } });
+  for (const d of docs) {
+    const k = d.tipo + "|" + d.id, idd = despesaDe.get(k) ?? "";
+    if (idd && /^salari/.test(norm(cat.get(idd)))) salariais.add(k);
+    if (d.tipo === "despesa" && val.has(idd)) valor.set(k, val.get(idd) as number);
+  }
+  return { salariais, despesaDe, valor, erro: "" };
+}
 function localizarDespesas(workbook: ExcelScript.Workbook, ids: string[]): { tab: Tab; linha: Map<string, number>; status: string[]; nrDespacho: string[]; erro: string } | string {
   const tab = abrir(workbook, "Lançamentos", false);
   if (typeof tab === "string") return tab;
