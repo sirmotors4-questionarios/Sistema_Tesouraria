@@ -247,3 +247,14 @@ No separador **Salários** da Conciliação, os salários do RH (consulta `conci
 **Escalão.** O escalão vem da coluna do RH (`escalao` / `Escalão`; aceita «1», «1º», «1º Escalão», «Primeiro», «II»). Quando o descritivo do banco cita escalões ou meses (por exemplo «2º escalão Agosto, 1º escalão Outubro»), só são aceites combinações com esses escalões e meses. Se o RH não enviar o escalão, cada bloco é o mês inteiro.
 
 **Vários meses.** «Juntar outros meses» carrega mais períodos da mesma empresa, para os lotes que pagam escalões de meses diferentes. Cada salário fica gravado com o seu período (`Periodo_RH`). O Office Script `banco.conciliar_salarios` aceita `periodo` por salário e continua a exigir que o total dos salários seja igual ao total dos débitos.
+
+**Lançamentos da categoria Salário: só no separador Salários.** As despesas da Tesouraria com a categoria «Salário»/«Salários» (e os seus pagamentos na tblPagamentos) não entram na conciliação geral. Ficam de fora das sugestões, da conciliação automática e da lista «Tesouraria sem correspondência». O Office Script também o garante: `banco.conciliar` recusa-as com o código `SALARIO`.
+
+**Comparação RH × lançamentos × extracto.** O separador Salários mostra três listas: os salários do RH (por escalão), os lançamentos de salário da empresa que estão por conciliar e os débitos do extracto. Por baixo, um quadro compara os três lados com:
+- total e nº de itens de cada lado;
+- totais por mês;
+- indicadores ✓/✗ para RH × Extracto, Lançamentos × Extracto e RH × Lançamentos.
+
+«Comparar», numa sugestão, mostra os itens dessa sugestão. O lançamento de salário com o mesmo valor é associado sozinho. Para gravar é preciso ter débitos do extracto escolhidos e pelo menos um dos outros lados, e cada lado escolhido tem de ser igual ao extracto. O `banco.conciliar_salarios` grava os salários do RH e/ou os lançamentos (`lancamentos`), com o valor do livro, repartidos pelos débitos e com o mesmo `ID_Grupo_Salarial`.
+
+**Empresa das contas.** No cadastro normalizado, a empresa de uma conta vem de `ID_Empresa` → `tblEmpresas.Nome_Empresa`. Antes, sem a coluna «Empresa» na tblContas, o separador não encontrava nenhum débito da empresa.

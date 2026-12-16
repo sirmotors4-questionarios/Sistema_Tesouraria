@@ -29,3 +29,43 @@ test("período inválido num salário ou totais diferentes são recusados", () =
   assert.equal(chamar(base(), pedido({salarios: [s("A", 100, "2026-13"), s("B", 250, "2026-10")]})).codigo, "VALIDACAO");
   assert.equal(chamar(base(), pedido({salarios: [s("A", 100, "2026-08")]})).codigo, "VALIDACAO");
 });
+
+function baseLanc() {
+  const w = livro();
+  const fc = w.addWorksheet("Contas"); fc.cab = ["ID_Conta", "ID_Empresa"]; const tc = fc.addTable(); tc.setName("tblContas"); tc.rows = [["K1", "E1"]];
+  const fe = w.addWorksheet("Emp"); fe.cab = ["ID_Empresa", "Nome_Empresa"]; const te = fe.addTable(); te.setName("tblEmpresas"); te.rows = [["E1", "SIR"]];
+  const fm = w.addWorksheet("Mov"); fm.cab = ["ID_Movimento", "ID_Conta", "Conta", "Data_Movimento", "Descricao", "Valor"]; const tm = fm.addTable(); tm.setName("tbl_MovimentosBancarios");
+  tm.rows = [["M1", "K1", "111", "2026-10-30", "BULK PAYMENT SALARIOS", -300], ["M2", "K1", "111", "2026-10-31", "Fornecedor", -50]];
+  const fl = w.addWorksheet("T. DESPESAS"); fl.cab = ["Nr", "ID_Despesa", "Categoria", "Valor", "Status"]; const tl = fl.addTable(); tl.setName("Lançamentos");
+  tl.rows = [["1", "D1", "Salários", 300, "Pago"], ["2", "D2", "Combustível", 50, "Pago"]];
+  const fp = w.addWorksheet("Pag"); fp.cab = ["ID_Pagamento", "ID_Despesa", "Valor_Pagamento"]; const tp = fp.addTable(); tp.setName("tblPagamentos"); tp.rows = [["P1", "D1", 300], ["P2", "D2", 50]];
+  return w;
+}
+const lig = (doc, mov, v, vb) => ({ID_Movimento: mov, Tipo_Documento: "pagamento", ID_Documento: doc, Valor: v, Valor_Banco: vb});
+
+test("banco.conciliar recusa lançamentos da categoria Salário (só no separador Salários)", () => {
+  const w = baseLanc();
+  const r = chamar(w, {operacao: "banco.conciliar", id_pedido: "C1", ligacoes: [lig("P1", "M1", 300, -300)]});
+  assert.equal(r.codigo, "SALARIO", r.mensagem);
+  assert.equal(chamar(w, {operacao: "banco.conciliar", id_pedido: "C2", ligacoes: [lig("P2", "M2", 50, -50)]}).sucesso, true, "outras categorias continuam");
+});
+
+test("grupo salarial com o lançamento de salário: empresa pelo ID_Empresa; RH e lançamento contra o mesmo débito", () => {
+  const w = baseLanc();
+  const L = [{Tipo_Documento: "pagamento", ID_Documento: "P1", Documento: "Salários Outubro"}];
+  // só lançamento
+  let r = chamar(w, {operacao: "banco.conciliar_salarios", id_pedido: "S1", id_grupo: "G1", empresa: "SIR", periodo: "2026-10", metodo: "Manual", movimentos: ["M1"], lancamentos: L});
+  assert.equal(r.sucesso, true, r.mensagem);
+  let c = w.ler("tbl_ConciliacaoBancaria");
+  assert.deepEqual(c.map((l) => [l.ID_Conciliacao, l.ID_Movimento, l.Valor]), [["pagamento|P1", "M1", 300]]);
+  assert.equal(chamar(w, {operacao: "banco.conciliar_salarios", id_pedido: "S1b", id_grupo: "G1", empresa: "SIR", periodo: "2026-10", metodo: "Manual", movimentos: ["M1"], lancamentos: L}).sucesso, true, "idempotente");
+  // RH + lançamento, num livro novo
+  const w2 = baseLanc();
+  r = chamar(w2, {operacao: "banco.conciliar_salarios", id_pedido: "S2", id_grupo: "G2", empresa: "SIR", periodo: "2026-10", metodo: "Lote", movimentos: ["M1"], lancamentos: L, salarios: [s("A", 100, "2026-10"), s("B", 200, "2026-10")]});
+  assert.equal(r.sucesso, true, r.mensagem);
+  c = w2.ler("tbl_ConciliacaoBancaria");
+  assert.deepEqual(c.map((l) => l.Tipo_Documento).sort(), ["pagamento", "salario", "salario"]);
+  // lançamento que não é de salário ou totais diferentes
+  assert.equal(chamar(baseLanc(), {operacao: "banco.conciliar_salarios", id_pedido: "S3", id_grupo: "G3", empresa: "SIR", periodo: "2026-10", metodo: "x", movimentos: ["M2"], lancamentos: [{Tipo_Documento: "pagamento", ID_Documento: "P2"}]}).codigo, "VALIDACAO");
+  assert.equal(chamar(baseLanc(), {operacao: "banco.conciliar_salarios", id_pedido: "S4", id_grupo: "G4", empresa: "SIR", periodo: "2026-10", metodo: "x", movimentos: ["M1", "M2"], lancamentos: L}).codigo, "VALIDACAO");
+});

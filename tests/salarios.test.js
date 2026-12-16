@@ -55,3 +55,23 @@ test("grupo manual só com totais iguais", () => {
   assert.ok(g.ok); assert.equal(g.grupo.tipo, "Manual — 1º escalão agosto 2026"); assert.equal(g.grupo.valor, 150.5);
   assert.match(S.grupoManual(ss, []).erro, /pelo menos/);
 });
+
+test("lançamentos de salário: só a categoria Salário, da empresa, por conciliar; comparação dos três lados", () => {
+  const C = require("../conciliacao-core.js");
+  const regs = [
+    {id: "1", idDocumento: "D1", estado: "Pago", valor: 300, dataSaida: "2026-10-30", categoria: "Salários", empresa: "SIR", descricao: "Salários 2º escalão Outubro"},
+    {id: "2", idDocumento: "D2", estado: "Pago", valor: 50, dataSaida: "2026-10-30", categoria: "Combustível", empresa: "SIR"},
+    {id: "3", idDocumento: "D3", estado: "Pago", valor: 70, dataSaida: "2026-10-30", categoria: "Salário", empresa: "Metrobus"},
+    {id: "4", idDocumento: "D4", estado: "Pendente", valor: 90, categoria: "Salários", empresa: "SIR"},
+  ];
+  const L = S.lancamentosSalariais(regs, [], [], "SIR");
+  assert.deepEqual(L.map((l) => [l.chave, l.valor, l.escaloes]), [["despesa|D1", 300, [2]]]);
+  assert.equal(S.lancamentosSalariais(regs, [], [{Tipo_Documento: "despesa", ID_Documento: "D1"}], "SIR").length, 0, "já conciliado");
+  // a conciliação geral não vê os lançamentos de salário; o separador Salários só vê esses
+  assert.deepEqual(C.pagamentosParaConciliar(regs).map((p) => p.idDocumento).sort(), ["D2"]);
+  assert.deepEqual(C.pagamentosParaConciliar(regs, {salarios: "so"}).map((p) => p.idDocumento).sort(), ["D1", "D3"]);
+  const cmp = S.comparar({salarios: [sal(1, "Ana", 100, 2, "2026-10"), sal(2, "Rui", 200, 2, "2026-10")], lancamentos: L, movimentos: [mov("M1", "2026-10-30", 300, "x")]});
+  assert.ok(cmp.ok); assert.deepEqual(cmp.totais, {rh: 300, lancamentos: 300, banco: 300});
+  const dif = S.comparar({lancamentos: L, movimentos: [mov("M1", "2026-10-30", 250, "x")]});
+  assert.equal(dif.ok, false); assert.equal(dif.laBanco.diferenca, 50); assert.equal(dif.rhBanco, null);
+});

@@ -159,6 +159,39 @@
       grupo: erro ? null : {tipo: "Manual — " + bs.map(nomeBloco).join(" + "), salarios, movimentos, valor: ts / 100, escaloes: bs.map((b) => b.chave)}};
   }
 
-  const api = {sugerir, grupoManual, blocos, nomeBloco, escalao, escalaoDe, escaloesNoTexto, mesesNoTexto};
+  // Lançamentos da Tesouraria da categoria Salário(s) por conciliar, de uma empresa: as linhas da tblPagamentos
+  // da despesa (uma por saída) ou, sem elas, a própria despesa. Pago ou Aguardando Saída.
+  const eSalario = (c) => /^salari/.test(norm(c));
+  function lancamentosSalariais(registos, tblPagamentos, conciliacoes, empresa) {
+    const conc = new Set((conciliacoes || []).map((l) => String(l.Tipo_Documento) + "|" + String(l.ID_Documento)));
+    const pags = new Map();
+    for (const p of tblPagamentos || []) { if (!p.ID_Pagamento || /anulad|cancelad|estornad/.test(norm(p.Estado_Pagamento))) continue; const k = String(p.ID_Despesa); if (!pags.has(k)) pags.set(k, []); pags.get(k).push(p); }
+    const iso = (v) => { if (typeof v === "number" && v > 1000) return new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000).toISOString().slice(0, 10); const t = String(v ?? ""), m = t.match(/^(\d{4})-(\d{2})-(\d{2})/) || t.match(/^(\d{2})\/(\d{2})\/(\d{4})/); return !m ? "" : m[1].length === 4 ? m[1] + "-" + m[2] + "-" + m[3] : m[3] + "-" + m[2] + "-" + m[1]; };
+    const out = [];
+    for (const r of registos || []) {
+      if (!eSalario(r.categoria) || !/^(pago|aguardando saida)$/.test(norm(r.estado)) || (empresa && norm(r.empresa) !== norm(empresa))) continue;
+      const id = String(r.idDocumento || ""); if (!id || conc.has("despesa|" + id)) continue;
+      const base = {idDespesa: id, descricao: r.descricao || "", fornecedor: r.fornecedor || "", despacho: r.despacho || "", requisicao: r.requisicao || "", observacoes: r.observacoes || "", estado: r.estado, escaloes: [...escaloesNoTexto((r.descricao || "") + " " + (r.observacoes || ""))], meses: [...mesesNoTexto(r.descricao || "")]};
+      const ps = pags.get(id) || [];
+      if (ps.length) { for (const p of ps) if (!conc.has("pagamento|" + p.ID_Pagamento)) out.push({...base, chave: "pagamento|" + p.ID_Pagamento, tipo: "pagamento", idDocumento: String(p.ID_Pagamento), valor: Number(p.Valor_Pagamento) || 0, data: iso(p.Data_Pagamento) || r.dataSaida || ""}); }
+      else out.push({...base, chave: "despesa|" + id, tipo: "despesa", idDocumento: id, valor: Number(r.valor) || 0, data: r.dataSaida || r.dataDespacho || r.data || ""});
+    }
+    return out.filter((l) => l.valor > 0).sort((a, b) => String(a.data).localeCompare(String(b.data)));
+  }
+
+  // Comparação dos três lados escolhidos (RH, lançamentos, banco), em cêntimos
+  function comparar({salarios = [], lancamentos = [], movimentos = []} = {}) {
+    const rh = salarios.reduce((n, s) => n + cents(s.salario_liquido), 0), la = lancamentos.reduce((n, l) => n + cents(l.valor), 0), ba = movimentos.reduce((n, m) => n - cents(m.valor), 0);
+    const par = (a, b, na, nb) => (!na || !nb ? null : {igual: a === b, diferenca: (a - b) / 100});
+    const lados = (salarios.length ? 1 : 0) + (lancamentos.length ? 1 : 0);
+    const rhBanco = par(rh, ba, salarios.length, movimentos.length), laBanco = par(la, ba, lancamentos.length, movimentos.length), rhLa = par(rh, la, salarios.length, lancamentos.length);
+    const ok = movimentos.length > 0 && lados > 0 && (!rhBanco || rhBanco.igual) && (!laBanco || laBanco.igual);
+    const porMes = (itens, data) => { const m = new Map(); for (const [k, v] of itens.map(data)) m.set(k, (m.get(k) || 0) + v); return [...m].sort().map(([mes, v]) => ({mes, valor: v / 100})); };
+    return {ok, totais: {rh: rh / 100, lancamentos: la / 100, banco: ba / 100}, n: {rh: salarios.length, lancamentos: lancamentos.length, banco: movimentos.length}, rhBanco, laBanco, rhLa,
+      meses: {rh: porMes(salarios, (s) => [String(s.periodo || "").slice(0, 7) || "—", cents(s.salario_liquido)]), lancamentos: porMes(lancamentos, (l) => [String(l.data || "").slice(0, 7) || "—", cents(l.valor)]), banco: porMes(movimentos, (m) => [String(m.data || "").slice(0, 7) || "—", -cents(m.valor)])},
+      erro: ok ? "" : !movimentos.length ? "Escolha os débitos do banco." : !lados ? "Escolha os salários do RH e/ou os lançamentos de salário." : "Os totais escolhidos não coincidem com o banco."};
+  }
+
+  const api = {sugerir, grupoManual, lancamentosSalariais, comparar, eSalario, blocos, nomeBloco, escalao, escalaoDe, escaloesNoTexto, mesesNoTexto};
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.TES_SALARIOS_CORE = api;
 })(typeof window !== "undefined" ? window : globalThis);
