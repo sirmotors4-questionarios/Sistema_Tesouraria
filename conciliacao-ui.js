@@ -670,6 +670,10 @@
     if(!g.movimentos.every(m=>livres.has(m.id)&&m.idBase&&base.has(m.idBase))) { $("rh-salary-status").textContent="Movimentos já associados ou não gravados. Recalcule.";return; }
     const cmp=rhCore.comparar({salarios:sal,lancamentos:lanc,movimentos:g.movimentos});
     if(!cmp.ok){$("rh-salary-status").textContent=cmp.erro;return;}
+    // Os débitos são validados no livro pelo valor da base mãe: confirmar antes de enviar
+    const naBase=new Map(T("tbl_MovimentosBancarios").map(l=>[String(l.ID_Movimento),C.numero(l.Valor)]));
+    const totalBase=Math.round(g.movimentos.reduce((n,m)=>n-(naBase.get(String(m.idBase))??NaN)*100,0));
+    if(!Number.isFinite(totalBase)||totalBase!==Math.round(cmp.totais.banco*100)){$("rh-salary-status").textContent="O valor dos débitos na base mãe ("+(Number.isFinite(totalBase)?mt(totalBase/100):"movimento não encontrado")+") difere do ecrã ("+mt(cmp.totais.banco)+"). Recarregue a base e volte a sincronizar.";return;}
     if(!confirm("Confirma o grupo salarial «"+g.tipo+"», empresa "+empresa+"?\n\nBanco: "+mt(cmp.totais.banco)+" MT ("+g.movimentos.length+" débito(s))"+(sal.length?"\nRH: "+mt(cmp.totais.rh)+" MT ("+sal.length+" salários)":"")+(lanc.length?"\nLançamentos de salário: "+mt(cmp.totais.lancamentos)+" MT ("+lanc.length+")":"")+"\n\nCorrespondências colectivas não comprovam beneficiários individualmente."))return;
     b.disabled=true;
     const status=$("rh-salary-status");

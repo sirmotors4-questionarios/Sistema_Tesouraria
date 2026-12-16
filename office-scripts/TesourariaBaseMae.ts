@@ -372,8 +372,9 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
         return fim("VALIDACAO","Movimento inexistente, não debitado ou de outra empresa.");
       soma-=cent(m.Valor);
     }
-    if(ss.length && soma!==total)return fim("VALIDACAO","Total salarial diferente do total dos débitos.");
-    if(ls.length && soma!==totalLanc)return fim("VALIDACAO","Total dos lançamentos de salário diferente do total dos débitos.");
+    const mt=(c:number)=>(c/100).toFixed(2);
+    if(ss.length && soma!==total)return fim("VALIDACAO","Total salarial "+mt(total)+" ("+ss.length+" salários) diferente do total dos débitos "+mt(soma)+" ("+movIds.size+" movimento(s)) no livro.");
+    if(ls.length && soma!==totalLanc)return fim("VALIDACAO","Total dos lançamentos de salário "+mt(totalLanc)+" (valor no livro) diferente do total dos débitos "+mt(soma)+".");
     const existentes=corpo(tc).map(l=>objecto(tc.cab,l));
     const anteriores=existentes.filter(l=>texto(l.ID_Grupo_Salarial)===grupo);
     if(anteriores.length){
