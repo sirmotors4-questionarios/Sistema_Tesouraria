@@ -320,6 +320,8 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     const ss = (Array.isArray(p.salarios) ? p.salarios : []) as Registo[], ms = p.movimentos as unknown[];
     const ls = (Array.isArray(p.lancamentos) ? p.lancamentos : []) as Registo[];
     const empresa = texto(p.empresa), periodo = texto(p.periodo), grupo = texto(p.id_grupo), metodo = texto(p.metodo);
+    // Empresa pagadora (opcional): os salários de uma empresa podem sair das contas de outra do grupo (ex.: Indigena paga pela SIR).
+    const pagadora = texto(p.empresa_pagadora) || empresa;
     const PER = /^\d{4}-(0[1-9]|1[0-2])$/, perDe = (x: Registo) => texto(x.periodo) || periodo;
     if (!grupo || !empresa || !PER.test(periodo) || (!ss.length && !ls.length) || ss.length > LIMITE || ls.length > LIMITE || !Array.isArray(ms) || !ms.length || ms.length > LIMITE)
       return fim("VALIDACAO", "Grupo, empresa, período, movimentos e salários ou lançamentos são obrigatórios.");
@@ -363,14 +365,14 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     if (te) { const ev = te.getRange().getValues(), eh = ev[0].map(v=>String(v)), a = eh.indexOf("ID_Empresa"), b = eh.indexOf("Nome_Empresa"); if (a >= 0 && b >= 0) ev.slice(1).forEach(l=>nomeEmpresa.set(texto(l[a]), texto(l[b]))); }
     if (ci < 0 || (ce < 0 && (cie < 0 || !nomeEmpresa.size))) return fim("VALIDACAO","Cadastro de contas sem identificação da empresa.");
     const empresaDe = (l: (string|number|boolean)[]) => ce >= 0 && texto(l[ce]) ? texto(l[ce]) : nomeEmpresa.get(texto(l[cie])) ?? "";
-    const contasEmpresa = new Set(cv.slice(1).filter(l=>norm(empresaDe(l))===norm(empresa)).map(l=>texto(l[ci])));
+    const contasEmpresa = new Set(cv.slice(1).filter(l=>norm(empresaDe(l))===norm(pagadora)).map(l=>texto(l[ci])));
     const banco = new Map<string,Registo>();
     corpo(tm).forEach(l=>{const m=objecto(tm.cab,l);if(movIds.has(texto(m.ID_Movimento)))banco.set(texto(m.ID_Movimento),m);});
     let soma=0;
     for(const id of movLista){
       const m=banco.get(id);
       if(!m || !contasEmpresa.has(texto(m.ID_Conta)) || !Number.isSafeInteger(cent(m.Valor)) || cent(m.Valor)>=0)
-        return fim("VALIDACAO","Movimento inexistente, não debitado ou de outra empresa.");
+        return fim("VALIDACAO","Movimento inexistente, não debitado ou de conta que não é da "+pagadora+".");
       soma-=cent(m.Valor);
     }
     const mt=(c:number)=>(c/100).toFixed(2);
@@ -405,7 +407,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     };
     const comum = (m: Registo, mov: string, v: number) => ({ID_Movimento:mov,Valor:v/100,Data_Banco:m.Data_Movimento,Valor_Banco:m.Valor,Descritivo_Banco:m.Descricao,Conta:m.Conta,Metodo:"salarial confirmado",ID_Grupo_Salarial:grupo,Empresa_RH:empresa,Utilizador:util,Data_Importacao:agora});
     if (ss.length) repartir(ss.map(x=>({doc:texto(x.id_lancamento),valor:cent(x.salario_liquido)})), (m,mov,i,v)=>{const x=ss[i],doc=texto(x.id_lancamento);
-      return {...comum(m,mov,v),ID_Conciliacao:"salario|"+JSON.stringify([doc,mov]),Tipo_Documento:"salario",ID_Documento:doc,Documento:texto(x.codigo)+" · "+texto(x.nome),Motivos:metodo+"; repartição contabilística, não prova individual",Periodo_RH:perDe(x),Codigo_RH:texto(x.codigo),Valor_Salario_RH:cent(x.salario_liquido)/100};});
+      return {...comum(m,mov,v),ID_Conciliacao:"salario|"+JSON.stringify([doc,mov]),Tipo_Documento:"salario",ID_Documento:doc,Documento:texto(x.codigo)+" · "+texto(x.nome),Motivos:metodo+(norm(pagadora)!==norm(empresa)?"; pago pela "+pagadora:"")+"; repartição contabilística, não prova individual",Periodo_RH:perDe(x),Codigo_RH:texto(x.codigo),Valor_Salario_RH:cent(x.salario_liquido)/100};});
     if (ls.length) { const lista=Array.from(lancChaves); repartir(lista.map(k=>({doc:k,valor:valorLanc.get(k) as number})), (m,mov,i,v,primeira)=>{const k=lista[i],l=ls.find(x=>texto(x.Tipo_Documento)+"|"+texto(x.ID_Documento)===k) as Registo;
       return {...comum(m,mov,v),ID_Conciliacao:primeira?k:k+"@"+mov,Tipo_Documento:texto(l.Tipo_Documento),ID_Documento:texto(l.ID_Documento),Documento:texto(l.Documento).slice(0,120),Motivos:metodo+(ss.length?"; lançamento de salário do grupo (o débito está também repartido pelos salários do RH)":"; lançamento de salário"),Periodo_RH:periodo};}); }
     acrescentar(tc,novos);r.sucesso=true;r.ligacoes=novos.length;r.novos=novos.length;
