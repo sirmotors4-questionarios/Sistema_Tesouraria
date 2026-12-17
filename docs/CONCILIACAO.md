@@ -274,3 +274,11 @@ ID_Grupo_Salarial. Um lote aparece numa só linha (mês, método, nº de salári
 para mostrar código, nome, mês e valor de cada salário; um grupo com um só salário (pagamento individual) aparece
 directamente com o nome. Filtros por empresa (segue a «Empresa RH») e ano. Os salários por justificar também se agrupam
 por mês. Só leitura: não altera a base.
+
+### Conciliação individual
+
+Com salários seleccionados (por exemplo «Seleccionar este escalão»), «Conciliar individualmente» propõe para cada
+salário um débito próprio do mesmo valor (transferência ou cheque; os lotes bulk ficam de fora), desde o 1.º dia do mês
+do salário até 75 dias depois do fim desse mês. Preferência ao débito com o nome do colaborador no descritivo, depois o
+mais antigo; os meses mais antigos escolhem primeiro e cada débito serve um só salário. Os débitos com outros do mesmo
+valor na janela ficam assinalados para revisão. Cada par é gravado como um grupo próprio (método «Individual»).
