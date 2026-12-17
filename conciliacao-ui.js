@@ -610,6 +610,15 @@
   $("rh-salary-disconnect").addEventListener("click",desligarRH);
   $("disconnect-db").addEventListener("click",desligarRH);
   // Restore only the endpoint; never persist Entra tokens or payroll data.
+  // Página de carregamento: verifica a ligação ao RH e carrega as empresas/meses disponíveis
+  window.TES_RH_CARGA=async()=>{
+    const carga=window.TES_CARGA||(()=>{});
+    if(!rhApi.ligado()){carga("rh","nao");return;}
+    carga("rh","a");
+    rhCatalogoOcupado=false; await carregarCatalogoRH(true);
+    if(rhCatalogoCarregado)carga("rh","ok",rhPeriodos.length+" períodos empresa/mês");
+    else carga("rh","erro",$("rh-salary-state").textContent||"O RH não respondeu.");
+  };
   const enderecoRHGuardado=lerEnderecoRH();
   if(enderecoRHGuardado){
     $("rh-salary-url").value=enderecoRHGuardado;
