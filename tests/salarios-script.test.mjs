@@ -83,3 +83,23 @@ test("salários de uma empresa pagos pelas contas de outra do grupo (empresa_pag
   assert.deepEqual([...new Set(c.map((l) => l.Empresa_RH))], ["Indigena"]);
   assert.match(c[0].Motivos, /pago pela SIR/);
 });
+
+test("várias conciliações individuais num só pedido (banco.conciliar_salarios_individuais)", () => {
+  const w = base();
+  const g = (id, sal, mov) => ({id_grupo: id, periodo: "2026-08", salarios: [sal], movimentos: [mov]});
+  const ped = {operacao: "banco.conciliar_salarios_individuais", id_pedido: "L1", empresa: "SIR", metodo: "Individual",
+    grupos: [g("G1", s("A", 350, "2026-08"), "M1"), g("G2", s("B", 5, "2026-08"), "M2")]};
+  let r = chamar(w, ped);
+  assert.equal(r.sucesso, true, r.mensagem);
+  assert.equal(r.ligacoes, 2);
+  const c = w.ler("tbl_ConciliacaoBancaria");
+  assert.deepEqual(c.map((l) => [l.ID_Documento, l.ID_Grupo_Salarial]), [["A", "G1"], ["B", "G2"]]);
+  assert.match(c[0].Motivos, /^Individual/);
+  // repetir é seguro
+  assert.equal(chamar(w, ped).sucesso, true);
+  assert.equal(w.ler("tbl_ConciliacaoBancaria").length, 2);
+  // um grupo inválido pára e diz quantos ficaram gravados
+  r = chamar(base(), {...ped, id_pedido: "L2", grupos: [g("G1", s("A", 350, "2026-08"), "M1"), g("G3", s("C", 999, "2026-08"), "M2")]});
+  assert.equal(r.sucesso, false);
+  assert.match(r.mensagem, /Gravadas 1 de 2/);
+});
