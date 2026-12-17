@@ -589,3 +589,23 @@ tr.clicavel{cursor:pointer}tr.clicavel:hover td{background:#f8fafc}
 .rh-linha-sel td{background:#eff6ff}
 .rh-individual{margin-top:12px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;padding:12px 14px}
 .rh-individual h4{margin:0 0 6px}
+/* Página de carregamento (ligação ao Power Automate) */
+.tes-carga{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.72);backdrop-filter:blur(3px)}
+.tes-carga[hidden]{display:none}
+body.tes-a-carregar{overflow:hidden}
+.tes-carga-caixa{width:min(560px,92vw);background:#fff;border-radius:16px;padding:28px 30px;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+.tes-carga-marca{width:44px;height:44px;border-radius:12px;background:#c8102e;color:#fff;font-weight:800;font-size:22px;display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+.tes-carga-caixa h2{margin:0 0 4px;font-size:20px}
+.tes-carga-sub{margin:0 0 16px;color:#64748b}
+.tes-carga-lista{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.tes-carga-lista li{display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px}
+.tes-carga-lista li.ok{border-color:#86efac;background:#f0fdf4}
+.tes-carga-lista li.erro{border-color:#fca5a5;background:#fef2f2}
+.tes-carga-lista span{color:#475569;font-size:13px}
+.tes-carga-i{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex:none;background:#e2e8f0;color:#475569}
+.tes-carga-i.ok{background:#16a34a;color:#fff}.tes-carga-i.erro{background:#dc2626;color:#fff}
+.tes-carga-spin{width:22px;height:22px;border-radius:50%;border:3px solid #e2e8f0;border-top-color:#c8102e;animation:tes-gira .8s linear infinite;flex:none}
+@keyframes tes-gira{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.tes-carga-spin{animation-duration:2.4s}}
+.tes-carga-erro{margin:6px 0 0;color:#991b1b;font-size:13px;line-height:1.4}
+.tes-carga-accoes{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px}
