@@ -192,6 +192,43 @@
       erro: ok ? "" : !movimentos.length ? "Escolha os débitos do banco." : !lados ? "Escolha os salários do RH e/ou os lançamentos de salário." : "Os totais escolhidos não coincidem com o banco."};
   }
 
-  const api = {sugerir, grupoManual, lancamentosSalariais, comparar, eSalario, blocos, nomeBloco, escalao, escalaoDe, escaloesNoTexto, mesesNoTexto};
+
+  // Histórico das conciliações salariais gravadas (tbl_ConciliacaoBancaria), agrupado por ID_Grupo_Salarial.
+  // Um grupo com um só salário é um pagamento individual; os outros mostram-se resumidos e abrem-se para ver os nomes.
+  function historico(conciliacoes) {
+    const num = (v) => { const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/\s/g, "").replace(",", ".")); return Number.isFinite(n) ? n : 0; };
+    const dataIso = (v) => { if (v instanceof Date) return v.toISOString().slice(0, 10); if (typeof v === "number" && v > 1000) return new Date(Date.UTC(1899, 11, 30) + Math.round(v * 86400000)).toISOString().slice(0, 10); const t = String(v ?? ""); const m = t.match(/^(\d{4})-(\d{2})-(\d{2})/) || t.match(/^(\d{2})\/(\d{2})\/(\d{4})/); return !m ? "" : m[1].length === 4 ? m[1] + "-" + m[2] + "-" + m[3] : m[3] + "-" + m[2] + "-" + m[1]; };
+    const grupos = new Map();
+    for (const l of conciliacoes || []) {
+      const sal = norm(l.Tipo_Documento) === "salario";
+      if (!sal && !l.ID_Grupo_Salarial) continue;
+      const k = String(l.ID_Grupo_Salarial || "mov:" + l.ID_Movimento);
+      if (!grupos.has(k)) grupos.set(k, {id: k, empresa: "", pagadora: "", metodo: "", periodos: new Set(), gravado: "", movimentos: new Map(), salarios: new Map(), lancamentos: new Map()});
+      const g = grupos.get(k), motivos = String(l.Motivos || "");
+      if (!g.metodo && motivos) g.metodo = motivos.split(";")[0].trim();
+      const pg = motivos.match(/pago pela ([^;]+)/i); if (pg) g.pagadora = pg[1].trim();
+      const gi = dataIso(l.Data_Importacao); if (gi > g.gravado) g.gravado = gi;
+      if (l.ID_Movimento && !g.movimentos.has(String(l.ID_Movimento))) g.movimentos.set(String(l.ID_Movimento), {id: String(l.ID_Movimento), data: dataIso(l.Data_Banco), valor: Math.abs(num(l.Valor_Banco)), descricao: String(l.Descritivo_Banco || ""), conta: String(l.Conta || "")});
+      if (sal) {
+        if (l.Empresa_RH) g.empresa = String(l.Empresa_RH);
+        if (l.Periodo_RH) g.periodos.add(String(l.Periodo_RH));
+        const d = String(l.ID_Documento), x = g.salarios.get(d) || {id: d, codigo: String(l.Codigo_RH || ""), nome: String(l.Documento || "").replace(/^[^·]*·\s*/, ""), periodo: String(l.Periodo_RH || ""), valor: 0};
+        x.valor += num(l.Valor); g.salarios.set(d, x);
+      } else {
+        const d = String(l.Tipo_Documento) + "|" + String(l.ID_Documento), x = g.lancamentos.get(d) || {id: d, tipo: String(l.Tipo_Documento || ""), documento: String(l.Documento || l.ID_Documento || ""), valor: 0};
+        x.valor += num(l.Valor); g.lancamentos.set(d, x);
+      }
+    }
+    const r2 = (n) => Math.round(n * 100) / 100;
+    return [...grupos.values()].map((g) => {
+      const salarios = [...g.salarios.values()].map((x) => ({...x, valor: r2(x.valor)})).sort((a, b) => a.periodo.localeCompare(b.periodo) || a.codigo.localeCompare(b.codigo, "pt", {numeric: true}));
+      const movimentos = [...g.movimentos.values()].sort((a, b) => a.data.localeCompare(b.data));
+      const lancamentos = [...g.lancamentos.values()].map((x) => ({...x, valor: r2(x.valor)}));
+      return {id: g.id, empresa: g.empresa, pagadora: g.pagadora, metodo: g.metodo, gravado: g.gravado, periodos: [...g.periodos].sort(), salarios, movimentos, lancamentos,
+        individual: salarios.length <= 1, totais: {salarios: r2(salarios.reduce((n, x) => n + x.valor, 0)), banco: r2(movimentos.reduce((n, m) => n + m.valor, 0)), lancamentos: r2(lancamentos.reduce((n, x) => n + x.valor, 0))}};
+    }).sort((a, b) => (b.periodos[0] || "").localeCompare(a.periodos[0] || "") || b.gravado.localeCompare(a.gravado));
+  }
+
+  const api = {historico, sugerir, grupoManual, lancamentosSalariais, comparar, eSalario, blocos, nomeBloco, escalao, escalaoDe, escaloesNoTexto, mesesNoTexto};
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.TES_SALARIOS_CORE = api;
 })(typeof window !== "undefined" ? window : globalThis);

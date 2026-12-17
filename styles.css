@@ -568,3 +568,18 @@ tr.clicavel{cursor:pointer}tr.clicavel:hover td{background:#f8fafc}
 .rh-chip{padding:3px 10px;border-radius:999px;background:#eef2f6;color:#475569;font-size:12px;font-weight:600}
 .rh-chip.ok{background:#dcfce7;color:#166b46}.rh-chip.dif{background:#fee2e2;color:#b42318}
 .rh-erro-linha{margin-top:6px;max-width:420px;padding:6px 9px;border-radius:6px;background:#fee2e2;color:#991b1b;font-size:12px;line-height:1.35;white-space:normal}
+/* Histórico das conciliações salariais: lotes resumidos (abrem para ver nomes), individuais um a um */
+.rh-historico{margin-top:16px;border-top:1px solid var(--line,#e5e7eb);padding-top:12px}
+.rh-hist-cab{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-bottom:6px}
+.rh-hist-cab h4{margin:0 auto 0 0}
+.rh-hist-cab label{display:flex;flex-direction:column;font-size:12px;gap:2px}
+.rh-hist-grupo,.rh-hist-ind{border:1px solid var(--line,#e5e7eb);border-radius:8px;margin:6px 0;background:var(--surface,#fff)}
+.rh-hist-grupo>summary,.rh-hist-ind{display:grid;grid-template-columns:130px 1fr auto;gap:10px;align-items:start;padding:8px 12px;cursor:pointer}
+.rh-hist-ind{cursor:default}
+.rh-hist-ind small{grid-column:2/4;color:var(--muted,#6b7280)}
+.rh-hist-grupo>summary small{color:var(--muted,#6b7280)}
+.rh-hist-grupo[open]>summary{border-bottom:1px solid var(--line,#e5e7eb)}
+.rh-hist-grupo>.pg-tabela,.rh-hist-grupo>.note{margin:8px 12px}
+.rh-hist-per{font-weight:600}
+.rh-hist-grupo>.pg-tabela{width:calc(100% - 24px)}
+.rh-pend>summary{cursor:pointer;font-weight:600}
