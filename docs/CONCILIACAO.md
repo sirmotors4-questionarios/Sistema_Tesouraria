@@ -258,3 +258,11 @@ No separador **Salários** da Conciliação, os salários do RH (consulta `conci
 «Comparar», numa sugestão, mostra os itens dessa sugestão. O lançamento de salário com o mesmo valor é associado sozinho. Para gravar é preciso ter débitos do extracto escolhidos e pelo menos um dos outros lados, e cada lado escolhido tem de ser igual ao extracto. O `banco.conciliar_salarios` grava os salários do RH e/ou os lançamentos (`lancamentos`), com o valor do livro, repartidos pelos débitos e com o mesmo `ID_Grupo_Salarial`.
 
 **Empresa das contas.** No cadastro normalizado, a empresa de uma conta vem de `ID_Empresa` → `tblEmpresas.Nome_Empresa`. Antes, sem a coluna «Empresa» na tblContas, o separador não encontrava nenhum débito da empresa.
+
+### Empresa pagadora («Pago por»)
+
+Os salários de uma empresa podem ser pagos pelas contas e lançamentos de outra empresa do grupo (por exemplo, salários
+da Indigena ou da Metrobus pagos pela SIR). No separador Salários, «Pago por» escolhe a empresa cujas contas (débitos
+do extracto) e lançamentos da categoria Salário entram na comparação; por omissão é a própria empresa do RH. O Office
+Script recebe `empresa_pagadora`, valida os débitos contra as contas dessa empresa e regista «pago pela …» em Motivos;
+`Empresa_RH` continua a ser a empresa dos salários.

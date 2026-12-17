@@ -567,6 +567,10 @@
     opcoesRH("rh-salary-year",[...new Set(rhPeriodos.filter(p=>p.empresa===e).map(p=>p.ano))].sort((a,b)=>b-a),"Seleccione ano");
     const a=Number($("rh-salary-year").value);
     opcoesRH("rh-salary-month",[...new Set(rhPeriodos.filter(p=>p.empresa===e&&p.ano===a).map(p=>p.mes))].sort((a,b)=>a-b),"Seleccione mês",v=>{const p=rhPeriodos.find(p=>p.empresa===e&&p.ano===a&&p.mes===v);return nomesMesRH[v-1]+(Number.isInteger(p?.finalizados)?" ("+p.finalizados+" finalizados)":"");});
+    // Empresa pagadora: os salários de uma empresa podem ser pagos pelas contas/lançamentos de outra do grupo
+    const pg=$("rh-salary-payer"), pgAnt=pg.value, nomes=[...new Set((ctx().empresas?.()||[]).map(x=>x.nome).filter(Boolean))].sort((x,y)=>x.localeCompare(y));
+    pg.replaceChildren(new Option(e?"A mesma ("+e+")":"A mesma empresa",""),...nomes.filter(n=>!e||n.toLowerCase()!==e.toLowerCase()).map(n=>new Option(n,n)));
+    if(nomes.includes(pgAnt))pg.value=pgAnt; pg.disabled=!e;
     $("rh-salary-sync").disabled=!e||!a||!$("rh-salary-month").value;
     // Outros meses da mesma empresa: um lote pode pagar escalões de meses diferentes
     const m=Number($("rh-salary-month").value), marcados=new Set([...document.querySelectorAll("[data-rh-extra]:checked")].map(x=>x.value));
@@ -617,7 +621,7 @@
     }
   }
   for(const id of ["rh-salary-company","rh-salary-year","rh-salary-month"])$(id).addEventListener("change",()=>{limparRH();filtrosRH();});
-  for(const id of ["conc-de","conc-ate","conc-conta"])$(id).addEventListener("change",limparRH);
+  for(const id of ["conc-de","conc-ate","conc-conta","rh-salary-payer"])$(id).addEventListener("change",limparRH);
   // Empresa de uma conta: Empresa/Nome_Empresa no cadastro ou, no cadastro normalizado, ID_Empresa → tblEmpresas.Nome_Empresa
   function empresaDaConta(c){
     if(!c)return "";
@@ -638,26 +642,26 @@
       for(const [pa,pm] of periodos){const d=await rhApi.consultar({empresa,ano:pa,mes:pm},forcar);if(v!==rhVersao)return;lotes.push({periodo:pa+"-"+String(pm).padStart(2,"0"),d});}
       const data={salarios:lotes.flatMap(l=>l.d.salarios.map(x=>({...x,periodo:l.periodo}))),actualizado:lotes.map(l=>l.d.actualizado).sort((a,b)=>a-b)[0]};
       if(new Set(data.salarios.map(x=>String(x.id_lancamento))).size!==data.salarios.length)throw Error("O RH devolveu o mesmo lançamento em dois meses: verifique o RH.");
-      const norm=x=>String(x??"").trim().toLowerCase();
+      const norm=x=>String(x??"").trim().toLowerCase(), pagadora=$("rh-salary-payer").value.trim()||empresa;
       const conta=contaSeleccionada(), cadastro=contasActivas().find(c=>String(c.ID_Conta)===String(conta.id));
       const livres=new Set(estado.resultado.bancoSemPar);
       const movs=estado.movimentos.filter(m=>{
         if(!livres.has(m.id)||m.valor>=0)return false;
         const c=estado.todasContas?contasActivas().find(c=>String(c.ID_Conta)===String(m.idContaCad)):cadastro;
-        return !!c&&norm(empresaDaConta(c))===norm(empresa);
+        return !!c&&norm(empresaDaConta(c))===norm(pagadora);
       });
       const existentes=conciliacoesBase();
       const pagos=new Set(existentes.filter(l=>l.Tipo_Documento==="salario").map(l=>String(l.ID_Documento)));
       rhResultado=rhCore.sugerir(data.salarios.filter(x=>!pagos.has(String(x.id_lancamento))),movs);
-      rhResultado.empresa=empresa;rhResultado.periodo=ano+"-"+String(mes).padStart(2,"0");rhResultado.periodos=periodos.map(([pa,pm])=>pa+"-"+String(pm).padStart(2,"0"));
+      rhResultado.empresa=empresa;rhResultado.pagadora=pagadora;rhResultado.periodo=ano+"-"+String(mes).padStart(2,"0");rhResultado.periodos=periodos.map(([pa,pm])=>pa+"-"+String(pm).padStart(2,"0"));
       rhResultado.gravados=existentes.filter(l=>l.Tipo_Documento==="salario"&&norm(l.Empresa_RH)===norm(empresa)&&rhResultado.periodos.includes(String(l.Periodo_RH)));
       rhSel={sal:new Set(),lanc:new Set(),mov:new Set()};
       // Lançamentos da Tesouraria da categoria Salário (só se conciliam aqui) e ligação às sugestões de valor igual
-      rhResultado.lancamentos=rhCore.lancamentosSalariais(ctx().registos(),T("tblPagamentos"),existentes,empresa);
+      rhResultado.lancamentos=rhCore.lancamentosSalariais(ctx().registos(),T("tblPagamentos"),existentes,pagadora);
       const usadosL=new Set();
       for(const g of rhResultado.grupos){const c=rhResultado.lancamentos.filter(l=>!usadosL.has(l.chave)&&Math.round(l.valor*100)===Math.round(g.valor*100));if(c.length===1){g.lancamentos=c;usadosL.add(c[0].chave);}else g.lancamentos=[];}
       rhResultado.grupos.forEach(g=>g.id=crypto.randomUUID());
-      status.textContent=(periodos.length>1?periodos.length+" meses · ":"")+data.salarios.length+" salários · "+(rhResultado.comEscalao?"com escalão do RH · ":"o RH não indica o escalão (blocos = mês inteiro) · ")+movs.length+" débitos elegíveis da empresa · RH actualizado às "+data.actualizado.toLocaleTimeString()+" · Sugestões sujeitas a confirmação."+(!movs.length?" Confirme a empresa no cadastro das contas e os movimentos sem correspondência.":"");
+      status.textContent=(periodos.length>1?periodos.length+" meses · ":"")+data.salarios.length+" salários · "+(rhResultado.comEscalao?"com escalão do RH · ":"o RH não indica o escalão (blocos = mês inteiro) · ")+movs.length+" débitos elegíveis da "+pagadora+(pagadora!==empresa?" (pagadora)":"")+" · RH actualizado às "+data.actualizado.toLocaleTimeString()+" · Sugestões sujeitas a confirmação."+(!movs.length?" Confirme a empresa no cadastro das contas e os movimentos sem correspondência.":"");
       $("rh-salary-state").textContent="Consulta validada às "+data.actualizado.toLocaleTimeString();
       estado.tab="salarios";desenharResultado();
     }catch(e){if(v===rhVersao){status.textContent=e.message;desenharResultado();}}finally{buttons.forEach(b=>b.disabled=false);}
@@ -670,7 +674,7 @@
     alert("Não gravado.\n\n"+msg);
   }
   async function gravarGrupoRH(g,b){
-    const empresa=rhResultado?.empresa, sal=g?.salarios||[], lanc=g?.lancamentos||[], periodo=sal[0]?.periodo||rhResultado?.periodo;
+    const empresa=rhResultado?.empresa, pagadora=rhResultado?.pagadora||empresa, sal=g?.salarios||[], lanc=g?.lancamentos||[], periodo=sal[0]?.periodo||rhResultado?.periodo;
     if(!g||estado.desactualizado||!escrita())return;
     const livres=new Set(estado.resultado.bancoSemPar), base=idsBase();
     if(!g.movimentos.every(m=>livres.has(m.id)&&m.idBase&&base.has(m.idBase))) { erroRH("Movimentos já associados ou não gravados na base mãe. Recalcule a conciliação e sincronize de novo.",b);return; }
@@ -680,11 +684,11 @@
     const naBase=new Map(T("tbl_MovimentosBancarios").map(l=>[String(l.ID_Movimento),C.numero(l.Valor)]));
     const totalBase=Math.round(g.movimentos.reduce((n,m)=>n-(naBase.get(String(m.idBase))??NaN)*100,0));
     if(!Number.isFinite(totalBase)||totalBase!==Math.round(cmp.totais.banco*100)){erroRH("O valor dos débitos na base mãe ("+(Number.isFinite(totalBase)?mt(totalBase/100):"movimento não encontrado")+") difere do ecrã ("+mt(cmp.totais.banco)+"). Recarregue a base e volte a sincronizar.",b);return;}
-    if(!confirm("Confirma o grupo salarial «"+g.tipo+"», empresa "+empresa+"?\n\nBanco: "+mt(cmp.totais.banco)+" MT ("+g.movimentos.length+" débito(s))"+(sal.length?"\nRH: "+mt(cmp.totais.rh)+" MT ("+sal.length+" salários)":"")+(lanc.length?"\nLançamentos de salário: "+mt(cmp.totais.lancamentos)+" MT ("+lanc.length+")":"")+"\n\nCorrespondências colectivas não comprovam beneficiários individualmente."))return;
+    if(!confirm("Confirma o grupo salarial «"+g.tipo+"», empresa "+empresa+(pagadora!==empresa?" (pago pela "+pagadora+")":"")+"?\n\nBanco: "+mt(cmp.totais.banco)+" MT ("+g.movimentos.length+" débito(s))"+(sal.length?"\nRH: "+mt(cmp.totais.rh)+" MT ("+sal.length+" salários)":"")+(lanc.length?"\nLançamentos de salário: "+mt(cmp.totais.lancamentos)+" MT ("+lanc.length+")":"")+"\n\nCorrespondências colectivas não comprovam beneficiários individualmente."))return;
     b.disabled=true;b.parentElement?.querySelector(".rh-erro-linha")?.remove();
     const status=$("rh-salary-status");status.textContent="A gravar o grupo «"+g.tipo+"»…";
     try{
-      await ctx().escrever({operacao:"banco.conciliar_salarios",id_pedido:crypto.randomUUID(),id_grupo:g.id,empresa,periodo,metodo:g.tipo,salarios:sal,
+      await ctx().escrever({operacao:"banco.conciliar_salarios",id_pedido:crypto.randomUUID(),id_grupo:g.id,empresa,empresa_pagadora:pagadora,periodo,metodo:g.tipo,salarios:sal,
         lancamentos:lanc.map(l=>({Tipo_Documento:l.tipo,ID_Documento:l.idDocumento,Documento:(l.descricao||l.fornecedor||"").slice(0,120)})),movimentos:g.movimentos.map(m=>m.idBase)});
       // Bloquear os movimentos e documentos imediatamente, mesmo se a consulta de actualização falhar.
       for(const m of g.movimentos)sessao.conciliacoes.push({ID_Movimento:m.idBase,Tipo_Documento:"salario",ID_Grupo_Salarial:g.id});
@@ -726,8 +730,8 @@
     const movHtml=movs.slice().sort((a,b)=>String(a.data).localeCompare(String(b.data))).map(m=>'<label class="conc-check rh-mov"><input type="checkbox" data-rh-mov="'+esc(m.id)+'" '+(rhSel.mov.has(m.id)?"checked":"")+'> '+esc(dataPt(m.data))+' · '+esc(String(m.descricao).slice(0,60))+' <span class="num">'+esc(mt(-m.valor))+'</span></label>').join("");
     el.innerHTML='<div class="rh-manual">'
       +'<div><h4>Salários do RH por pagar <small>por escalão</small></h4><p class="note">'+(r.comEscalao?"Escalão lido da coluna do RH.":"O RH não envia o escalão: cada bloco é o mês inteiro.")+'</p><div class="rh-lista">'+(blocoHtml||'<p class="note">Sem salários por conciliar nestes meses.</p>')+'</div></div>'
-      +'<div><h4>Lançamentos de salário <small>Tesouraria, categoria Salário</small></h4><p class="note">Só se conciliam aqui. '+lancs.length+' por conciliar da empresa.</p><div class="rh-lista">'+(lancHtml||'<p class="note">Sem lançamentos de salário por conciliar.</p>')+'</div></div>'
-      +'<div><h4>Extracto <small>débitos por conciliar</small></h4><p class="note">Lotes, aprovisionamentos ou transferências.</p><div class="rh-lista rh-movs">'+(movHtml||'<p class="note">Sem débitos livres da empresa.</p>')+'</div></div>'
+      +'<div><h4>Lançamentos de salário <small>Tesouraria, categoria Salário</small></h4><p class="note">Só se conciliam aqui. '+lancs.length+' por conciliar da '+esc(r.pagadora||r.empresa||"empresa")+'.</p><div class="rh-lista">'+(lancHtml||'<p class="note">Sem lançamentos de salário por conciliar.</p>')+'</div></div>'
+      +'<div><h4>Extracto <small>débitos por conciliar</small></h4><p class="note">Lotes, aprovisionamentos ou transferências.</p><div class="rh-lista rh-movs">'+(movHtml||'<p class="note">Sem débitos livres da '+esc(r.pagadora||r.empresa||"empresa")+'.'+(r.pagadora===r.empresa?' Se estes salários foram pagos por outra empresa do grupo (ex.: pela SIR), escolha-a em «Pago por».':'')+'</p>')+'</div></div>'
       +'</div>'+comparacaoHtml(cmp);
     el.querySelectorAll("[data-parcial]").forEach(x=>x.indeterminate=true);
   }

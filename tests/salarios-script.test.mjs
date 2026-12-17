@@ -69,3 +69,17 @@ test("grupo salarial com o lançamento de salário: empresa pelo ID_Empresa; RH 
   assert.equal(chamar(baseLanc(), {operacao: "banco.conciliar_salarios", id_pedido: "S3", id_grupo: "G3", empresa: "SIR", periodo: "2026-10", metodo: "x", movimentos: ["M2"], lancamentos: [{Tipo_Documento: "pagamento", ID_Documento: "P2"}]}).codigo, "VALIDACAO");
   assert.equal(chamar(baseLanc(), {operacao: "banco.conciliar_salarios", id_pedido: "S4", id_grupo: "G4", empresa: "SIR", periodo: "2026-10", metodo: "x", movimentos: ["M1", "M2"], lancamentos: L}).codigo, "VALIDACAO");
 });
+
+test("salários de uma empresa pagos pelas contas de outra do grupo (empresa_pagadora)", () => {
+  const si = (id, v) => ({...s(id, v, "2026-08"), empresa: "Indigena"});
+  // sem pagadora: a conta K1 é da SIR, não da Indigena
+  let r = chamar(base(), pedido({empresa: "Indigena", salarios: [si("A", 100), si("B", 250)]}));
+  assert.equal(r.codigo, "VALIDACAO");
+  assert.match(r.mensagem, /Indigena/);
+  const w = base();
+  r = chamar(w, pedido({empresa: "Indigena", empresa_pagadora: "SIR", salarios: [si("A", 100), si("B", 250)]}));
+  assert.equal(r.sucesso, true, r.mensagem);
+  const c = w.ler("tbl_ConciliacaoBancaria");
+  assert.deepEqual([...new Set(c.map((l) => l.Empresa_RH))], ["Indigena"]);
+  assert.match(c[0].Motivos, /pago pela SIR/);
+});
