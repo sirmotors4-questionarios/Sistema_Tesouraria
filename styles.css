@@ -584,3 +584,4 @@ tr.clicavel{cursor:pointer}tr.clicavel:hover td{background:#f8fafc}
 .rh-hist-grupo>.pg-tabela{width:calc(100% - 24px)}
 .rh-pend>summary{cursor:pointer;font-weight:600}
 .rh-aviso{margin:6px 0 8px;padding:8px 10px;border:1px solid #f59e0b;border-left-width:4px;border-radius:8px;background:#fffbeb;color:#78350f;font-size:13px;line-height:1.4}
+.rh-linha-bloco td{vertical-align:top}

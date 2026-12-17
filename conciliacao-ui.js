@@ -790,6 +790,8 @@
     const bs=rhCore.blocos(sel.salarios);
     gravarGrupoRH({id:crypto.randomUUID(),tipo:"Manual — "+(bs.length?bs.map(rhCore.nomeBloco).join(" + "):"lançamentos de salário"),salarios:sel.salarios,lancamentos:sel.lancamentos,movimentos:sel.movimentos,valor:cmp.totais.banco},e.target);
   });
+  // Seleccionar só um bloco (mês + escalão) dos salários por justificar: substitui a selecção de salários
+  function seleccionarBlocoRH(chave){const bl=(rhResultado?.blocos||[]).find(x=>x.chave===chave);if(!bl)return;rhSel={sal:new Set(bl.salarios.map(x=>String(x.id_lancamento))),lanc:rhSel.lanc||new Set(),mov:rhSel.mov||new Set()};desenharEscaloesRH();document.querySelector('[data-rh-bloco="'+CSS.escape(chave)+'"]')?.closest("details")?.setAttribute("open","");$("rh-salary-escaloes").querySelector(".rh-comparacao")?.scrollIntoView({block:"center",behavior:"smooth"});$("rh-salary-status").textContent="Seleccionado: "+rhCore.nomeBloco(bl,rhResultado.comEscalao)+" ("+bl.salarios.length+" salários, "+mt(bl.total/100)+" MT). Escolha agora os débitos do extracto na lista «Extracto».";}
   // Seleccionar uma sugestão para a ver na comparação
   function seleccionarGrupoRH(i){const g=rhResultado?.grupos[i];if(!g)return;rhSel={sal:new Set(),lanc:new Set(),mov:new Set(),grupo:i};desenharEscaloesRH();$("rh-salary-escaloes").querySelector(".rh-comparacao")?.scrollIntoView({block:"nearest",behavior:"smooth"});}
   $("rh-salary-sync").addEventListener("click",()=>sincronizarRH(true));
@@ -875,12 +877,11 @@
         : '<button type="button" class="btn btn-primary conc-mini" data-res="confirmar">Confirmar</button><button type="button" class="text-btn" data-res="rejeitar">Rejeitar</button>')+(elegivelLote(p)?'<label class="conc-check"><input type="checkbox" data-sug-check aria-label="Seleccionar sugestão para confirmação em lote" '+(seleccaoSugestoes.has(p.mov)?'checked ':'')+(estado.desactualizado?'disabled':'')+'> Seleccionar</label>':'<span class="note">Revisão individual</span>'))).join("");
     } else if (estado.tab === "salarios") {
       desenharEscaloesRH();
+      const lista=(nomes)=>'<details class="rh-pend"><summary>'+nomes.length+' salários</summary>'+nomes.map(x=>esc(x.codigo+" · "+x.nome)+' <span class="num">'+esc(mt(x.salario_liquido))+'</span>').join("<br>")+'</details>';
       head='<tr><th>Modalidade / estado</th><th>Colaboradores</th><th>Movimentos</th><th>Valor (MT)</th><th>Acção</th></tr>';
-      body=(rhResultado?.grupos||[]).map((g,i)=>'<tr><td>'+esc(g.tipo)+' — por rever'+((g.lancamentos||[]).length?'<br><small>Lançamento: '+g.lancamentos.map(l=>esc((l.descricao||l.fornecedor).slice(0,50)+" · "+mt(l.valor))).join("; ")+'</small>':'')+'<br><button type="button" class="text-btn" data-res="ver-rh" data-k="'+i+'">Comparar</button></td><td>'+g.salarios.map(x=>esc(x.codigo+" · "+x.nome)).join("<br>")+'</td><td>'+g.movimentos.map(m=>esc(dataPt(m.data)+" · "+m.descricao+" · "+mt(-m.valor))).join("<br>")+'</td><td>'+esc(mt(g.valor))+'</td><td><button type="button" class="btn conc-mini" data-res="gravar-rh" data-k="'+i+'" '+(!escrita()||estado.desactualizado?'disabled':'')+'>Confirmar e gravar</button></td></tr>').join("");
-      // Salários por justificar: uma linha por mês (abre para ver os nomes e valores), não um a um
-      const porPer=new Map();for(const x of rhResultado?.pendentes||[]){const k=x.periodo||rhResultado.periodo||"";if(!porPer.has(k))porPer.set(k,[]);porPer.get(k).push(x);}
-      body+=[...porPer].sort().map(([k,xs])=>xs.length===1?'<tr><td>Por justificar</td><td>'+esc(xs[0].codigo+" · "+xs[0].nome)+'</td><td>—</td><td>'+esc(mt(xs[0].salario_liquido))+'</td><td>—</td></tr>'
-        :'<tr><td>Por justificar'+(k?'<br><small>'+esc(/^\d{4}-\d{2}$/.test(k)?nomesMesRH[Number(k.slice(5))-1]+" "+k.slice(0,4):k)+'</small>':'')+'</td><td><details class="rh-pend"><summary>'+xs.length+' salários</summary>'+xs.map(x=>esc(x.codigo+" · "+x.nome)+' <span class="num">'+esc(mt(x.salario_liquido))+'</span>').join("<br>")+'</details></td><td>—</td><td>'+esc(mt(xs.reduce((n,x)=>n+Number(x.salario_liquido||0),0)))+'</td><td>—</td></tr>').join("");
+      body=(rhResultado?.grupos||[]).map((g,i)=>'<tr><td>'+esc(g.tipo)+' — por rever'+((g.lancamentos||[]).length?'<br><small>Lançamento: '+g.lancamentos.map(l=>esc((l.descricao||l.fornecedor).slice(0,50)+" · "+mt(l.valor))).join("; ")+'</small>':'')+'<br><button type="button" class="text-btn" data-res="ver-rh" data-k="'+i+'">Comparar</button></td><td>'+(g.salarios.length>3?lista(g.salarios):g.salarios.map(x=>esc(x.codigo+" · "+x.nome)).join("<br>"))+'</td><td>'+g.movimentos.map(m=>esc(dataPt(m.data)+" · "+m.descricao+" · "+mt(-m.valor))).join("<br>")+'</td><td>'+esc(mt(g.valor))+'</td><td><button type="button" class="btn conc-mini" data-res="gravar-rh" data-k="'+i+'" '+(!escrita()||estado.desactualizado?'disabled':'')+'>Confirmar e gravar</button></td></tr>').join("");
+      // Salários por justificar: uma linha por bloco (mês + escalão); abre para ver nomes e valores; «Seleccionar» leva só esse bloco à comparação
+      body+=(rhResultado?.blocos||[]).map(b=>'<tr class="rh-linha-bloco"><td>Por justificar<br><strong>'+esc(rhCore.nomeBloco(b,rhResultado.comEscalao))+'</strong><br><button type="button" class="text-btn" data-res="sel-bloco" data-k="'+esc(b.chave)+'">Seleccionar '+(b.escalao?"este escalão":"este bloco")+'</button></td><td>'+(b.salarios.length===1?esc(b.salarios[0].codigo+" · "+b.salarios[0].nome):lista(b.salarios))+'</td><td>—</td><td>'+esc(mt(b.total/100))+'</td><td>—</td></tr>').join("");
       desenharHistoricoRH(); // os grupos já gravados aparecem resumidos no histórico, não linha a linha aqui
     } else if (estado.tab === "fechos") {
       head = '<tr><th>Conta / terminal</th><th>Período e movimentos</th><th>Valor bruto</th><th>VD / empresa</th><th>Diferença</th><th>Acção</th></tr>';
@@ -929,6 +930,7 @@
     const par = res.pares.find((p) => p.mov === mov);
     if (b.dataset.res === "gravar-rh") { gravarRH(Number(b.dataset.k),b); return; }
     if (b.dataset.res === "ver-rh") { seleccionarGrupoRH(Number(b.dataset.k)); return; }
+    if (b.dataset.res === "sel-bloco") { seleccionarBlocoRH(b.dataset.k); return; }
     if (b.dataset.res === "confirmar-fecho") {
       const p = estado.fechoCandidatos?.[Number(b.dataset.k)];
       if (!p || estado.desactualizado || !p.movs.every(id=>(res.fechos || []).includes(id)) || !res.tesourariaSemPar.includes(p.pags[0])) return;
