@@ -587,3 +587,5 @@ tr.clicavel{cursor:pointer}tr.clicavel:hover td{background:#f8fafc}
 .rh-linha-bloco td{vertical-align:top}
 .rh-mov.rh-igual{background:#ecfdf5;border-radius:6px}
 .rh-linha-sel td{background:#eff6ff}
+.rh-individual{margin-top:12px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;padding:12px 14px}
+.rh-individual h4{margin:0 0 6px}

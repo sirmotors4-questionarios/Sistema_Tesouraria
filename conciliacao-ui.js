@@ -553,7 +553,7 @@
   const rhApi=window.TES_SALARIOS_API, rhCore=window.TES_SALARIOS_CORE;
   let rhResultado=null, rhVersao=0, rhPeriodos=[], rhCatalogoVersao=0, rhCatalogoCarregado=false, rhCatalogoOcupado=false;
   const nomesMesRH=["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
-  function limparRH(){rhVersao++;rhResultado=null;$("rh-salary-status").textContent="";if(estado.tab==="salarios")desenharResultado();}
+  function limparRH(){rhVersao++;rhResultado=null;rhInd=null;$("rh-salary-status").textContent="";if(estado.tab==="salarios")desenharResultado();}
   function opcoesRH(id,valores,rotulo,formatar=v=>v){
     const el=$(id), anterior=el.value;
     el.replaceChildren(new Option(rotulo,""),...valores.map(v=>new Option(formatar(v),String(v))));
@@ -655,7 +655,7 @@
       rhResultado=rhCore.sugerir(data.salarios.filter(x=>!pagos.has(String(x.id_lancamento))),movs);rhResultado.movimentosElegiveis=movs;
       rhResultado.empresa=empresa;rhResultado.pagadora=pagadora;rhResultado.periodo=ano+"-"+String(mes).padStart(2,"0");rhResultado.periodos=periodos.map(([pa,pm])=>pa+"-"+String(pm).padStart(2,"0"));
       rhResultado.gravados=existentes.filter(l=>l.Tipo_Documento==="salario"&&norm(l.Empresa_RH)===norm(empresa)&&rhResultado.periodos.includes(String(l.Periodo_RH)));
-      rhSel={sal:new Set(),lanc:new Set(),mov:new Set()};
+      rhSel={sal:new Set(),lanc:new Set(),mov:new Set()};rhInd=null;
       // Lançamentos da Tesouraria da categoria Salário (só se conciliam aqui) e ligação às sugestões de valor igual
       rhResultado.lancamentos=rhCore.lancamentosSalariais(ctx().registos(),T("tblPagamentos"),existentes,pagadora);
       const usadosL=new Set();
@@ -701,7 +701,49 @@
     }catch(e){b.disabled=false;erroRH(e.message,b);}
   }
   // ---------- Escalões, lançamentos de salário e grupo manual (comparação RH × lançamentos × banco) ----------
-  let rhSel={sal:new Set(),lanc:new Set(),mov:new Set()};
+  let rhSel={sal:new Set(),lanc:new Set(),mov:new Set()}, rhInd=null;
+  // Conciliação individual: cada salário seleccionado com o seu próprio débito (não o lote bulk)
+  function individualHtml(){
+    const sel=seleccaoRH(); if(rhSel.grupo!=null||!sel.salarios.length)return "";
+    if(!rhInd)return '<div class="rh-individual"><button type="button" class="btn" id="rh-ind-propor">Conciliar individualmente</button> <span class="note">Procura, para cada um dos '+sel.salarios.length+' salários seleccionados, um débito próprio com o mesmo valor (transferência ou cheque, não o lote bulk).</span></div>';
+    const nomeMes=m=>/^\d{4}-\d{2}$/.test(m)?nomesMesRH[Number(m.slice(5))-1]+" "+m.slice(0,4):m;
+    const linhas=rhInd.pares.map((p,i)=>'<tr><td><input type="checkbox" data-rh-ind="'+i+'" '+(p.incluir?"checked":"")+' aria-label="Incluir"></td><td>'+esc(p.salario.codigo+" · "+p.salario.nome)+'<br><small>'+esc(nomeMes(p.salario.periodo||""))+'</small></td><td class="num">'+esc(mt(p.salario.salario_liquido))+'</td><td>'+esc(dataPt(p.movimento.data)+" · "+String(p.movimento.descricao).slice(0,55))+(p.porNome?' <span class="rh-chip ok">nome no extracto</span>':'')+(p.alternativas?' <span class="rh-chip dif" title="Há outros débitos livres com o mesmo valor nesta janela">+'+p.alternativas+' com o mesmo valor</span>':'')+'</td></tr>').join("");
+    const n=rhInd.pares.filter(p=>p.incluir).length;
+    return '<div class="rh-individual"><h4>Conciliação individual <small>um débito por salário</small></h4>'
+      +(rhInd.pares.length?'<table class="pg-tabela"><thead><tr><th></th><th>Salário</th><th class="num">Valor (MT)</th><th>Débito proposto</th></tr></thead><tbody>'+linhas+'</tbody></table>':'')
+      +(rhInd.semDebito.length?'<p class="note rh-dif">'+rhInd.semDebito.length+' salário(s) sem débito individual do mesmo valor: '+rhInd.semDebito.slice(0,8).map(x=>esc(x.codigo+" · "+x.nome+" ("+mt(x.salario_liquido)+")")).join("; ")+(rhInd.semDebito.length>8?"; …":"")+'. Estes podem estar num lote: concilie-os pela soma.</p>':'')
+      +'<div class="conc-linha"><button type="button" class="btn btn-primary" id="rh-ind-gravar" '+(n&&escrita()?"":"disabled")+'>Gravar '+n+' conciliação(ões) individual(is)</button><button type="button" class="text-btn" id="rh-ind-cancelar">Cancelar</button></div></div>';
+  }
+  function proporIndividuais(){
+    const r=rhResultado, sel=seleccaoRH(); if(!r||!sel.salarios.length)return;
+    const res=rhCore.individuais(sel.salarios,r.movimentosElegiveis||r.movimentosPendentes||[]);
+    rhInd={pares:res.pares.map(p=>({...p,incluir:true})),semDebito:res.semDebito};
+    $("rh-salary-status").textContent="Conciliação individual: "+res.pares.length+" salário(s) com débito próprio, "+res.semDebito.length+" sem débito do mesmo valor. Reveja e grave.";
+  }
+  async function gravarIndividuaisRH(b){
+    const r=rhResultado; if(!r||!rhInd||estado.desactualizado||!escrita())return;
+    const pares=rhInd.pares.filter(p=>p.incluir); if(!pares.length)return;
+    const livres=new Set(estado.resultado.bancoSemPar), base=idsBase();
+    const mal=pares.filter(p=>!livres.has(p.movimento.id)||!p.movimento.idBase||!base.has(p.movimento.idBase));
+    if(mal.length){erroRH(mal.length+" débito(s) já associados ou não gravados na base mãe. Recalcule a conciliação e sincronize de novo.",b);return;}
+    const empresa=r.empresa, pagadora=r.pagadora||empresa, total=pares.reduce((n,p)=>n+Number(p.salario.salario_liquido),0);
+    if(!confirm("Gravar "+pares.length+" conciliação(ões) individual(is) da "+empresa+(pagadora!==empresa?" (pago pela "+pagadora+")":"")+"?\n\nTotal: "+mt(total)+" MT\nCada salário fica ligado ao seu próprio débito."))return;
+    b.disabled=true;const status=$("rh-salary-status");let feitos=0;
+    try{
+      for(const p of pares){
+        const id=crypto.randomUUID(), per=p.salario.periodo||r.periodo;
+        status.textContent="A gravar "+(feitos+1)+" de "+pares.length+"…";
+        await ctx().escrever({operacao:"banco.conciliar_salarios",id_pedido:crypto.randomUUID(),id_grupo:id,empresa,empresa_pagadora:pagadora,periodo:per,metodo:"Individual",salarios:[p.salario],lancamentos:[],movimentos:[p.movimento.idBase]});
+        sessao.conciliacoes.push({ID_Movimento:p.movimento.idBase,Tipo_Documento:"salario",ID_Grupo_Salarial:id},{ID_Documento:p.salario.id_lancamento,Tipo_Documento:"salario",ID_Grupo_Salarial:id,Empresa_RH:empresa,Periodo_RH:per});
+        feitos++;
+      }
+    }catch(e){erroRH((feitos?feitos+" gravada(s) antes do erro. ":"")+e.message,b);}
+    rhInd=null;rhSel={sal:new Set(),lanc:new Set(),mov:new Set()};
+    try{await ctx().recarregarBase();}catch{}
+    executar();estado.tab="salarios";desenharResultado();avisarBancos();
+    await sincronizarRH(false);
+    if(feitos)status.textContent=feitos+" conciliação(ões) individual(is) gravada(s). "+status.textContent;
+  }
   // Uma sugestão em comparação (rhSel.grupo) usa os seus próprios itens; marcar à mão volta à selecção manual.
   const seleccaoRH=()=>{const r=rhResultado||{};const g=rhSel.grupo!=null?r.grupos?.[rhSel.grupo]:null;if(g)return {salarios:g.salarios,lancamentos:g.lancamentos||[],movimentos:g.movimentos};return {salarios:(r.pendentes||[]).filter(x=>rhSel.sal.has(String(x.id_lancamento))),lancamentos:(r.lancamentos||[]).filter(l=>rhSel.lanc.has(l.chave)),movimentos:(r.movimentosElegiveis||r.movimentosPendentes||[]).filter(m=>rhSel.mov.has(m.id))};};
   function comparacaoHtml(cmp){
@@ -787,18 +829,19 @@
       +'<div><h4>Salários do RH por pagar <small>por escalão</small></h4><p class="note">'+(r.comEscalao?"Escalão lido da coluna do RH."+(r.semEscalao?" "+r.semEscalao+" salário(s) sem escalão ficam no bloco «sem escalão».":""):"")+'</p>'+(r.comEscalao?"":'<div class="rh-aviso" role="note"><strong>O RH não enviou o escalão de nenhum salário</strong>, por isso há um só bloco por mês com todos os salários. Para separar por escalão: (1) no RH, Configurações → Escalões salariais → «Aplicar escalões» aos meses; (2) no Excel do RH, o script da Consulta Salarial tem de ser o ConsultaSalarial.ts (lê a coluna «Escalão»); (3) clique «Sincronizar e comparar» de novo. Entretanto pode abrir o bloco e marcar os salários um a um.</div>')+'<div class="rh-lista">'+(blocoHtml||'<p class="note">Sem salários por conciliar nestes meses.</p>')+'</div></div>'
       +'<div><h4>Lançamentos de salário <small>Tesouraria, categoria Salário</small></h4><p class="note">Só se conciliam aqui. '+lancs.length+' por conciliar da '+esc(r.pagadora||r.empresa||"empresa")+'.</p><div class="rh-lista">'+(lancHtml||'<p class="note">Sem lançamentos de salário por conciliar.</p>')+'</div></div>'
       +'<div><h4>Extracto <small>débitos por conciliar</small></h4><p class="note">Lotes, aprovisionamentos ou transferências.</p><div class="rh-lista rh-movs">'+(movHtml||'<p class="note">Sem débitos livres da '+esc(r.pagadora||r.empresa||"empresa")+'.'+(r.pagadora===r.empresa?' Se estes salários foram pagos por outra empresa do grupo (ex.: pela SIR), escolha-a em «Pago por».':'')+'</p>')+'</div></div>'
-      +'</div>'+comparacaoHtml(cmp);
+      +'</div>'+comparacaoHtml(cmp)+individualHtml();
     el.querySelectorAll("[data-parcial]").forEach(x=>x.indeterminate=true);
   }
   $("rh-salary-panel").addEventListener("change",e=>{
     const t=e.target;if(!rhResultado)return;
     if(t.matches("[data-rh-extra]")){limparRH();return;}
+    if(t.dataset.rhInd!=null){const p=rhInd?.pares[Number(t.dataset.rhInd)];if(p)p.incluir=t.checked;const g=$("rh-ind-gravar");if(g){const n=rhInd.pares.filter(x=>x.incluir).length;g.textContent="Gravar "+n+" conciliação(ões) individual(is)";g.disabled=!n||!escrita();}return;}
     if(t.dataset.rhBloco!=null){const b=(rhResultado.blocos||[]).find(x=>x.chave===t.dataset.rhBloco);b?.salarios.forEach(x=>t.checked?rhSel.sal.add(String(x.id_lancamento)):rhSel.sal.delete(String(x.id_lancamento)));}
     else if(t.dataset.rhSal!=null)t.checked?rhSel.sal.add(t.dataset.rhSal):rhSel.sal.delete(t.dataset.rhSal);
     else if(t.dataset.rhLanc!=null)t.checked?rhSel.lanc.add(t.dataset.rhLanc):rhSel.lanc.delete(t.dataset.rhLanc);
     else if(t.dataset.rhMov!=null)t.checked?rhSel.mov.add(t.dataset.rhMov):rhSel.mov.delete(t.dataset.rhMov);
     else return;
-    rhSel.grupo=null;
+    rhSel.grupo=null; rhInd=null;
     const abertos=[...document.querySelectorAll(".rh-bloco[open] [data-rh-bloco]")].map(x=>x.dataset.rhBloco), topos=[...$("rh-salary-escaloes").querySelectorAll(".rh-lista")].map(x=>x.scrollTop);
     desenharEscaloesRH(); actualizarTabelaRH();
     abertos.forEach(k=>document.querySelector('[data-rh-bloco="'+CSS.escape(k)+'"]')?.closest("details")?.setAttribute("open",""));
@@ -806,7 +849,10 @@
   });
   $("rh-salary-panel").addEventListener("click",e=>{
     if(!rhResultado)return;
-    if(e.target.id==="rh-manual-limpar"){rhSel={sal:new Set(),lanc:new Set(),mov:new Set()};desenharEscaloesRH();actualizarTabelaRH();return;}
+    if(e.target.id==="rh-ind-propor"){proporIndividuais();desenharEscaloesRH();return;}
+    if(e.target.id==="rh-ind-cancelar"){rhInd=null;desenharEscaloesRH();return;}
+    if(e.target.id==="rh-ind-gravar"){gravarIndividuaisRH(e.target);return;}
+    if(e.target.id==="rh-manual-limpar"){rhSel={sal:new Set(),lanc:new Set(),mov:new Set()};rhInd=null;desenharEscaloesRH();actualizarTabelaRH();return;}
     if(e.target.id!=="rh-manual-gravar")return;
     if(rhSel.grupo!=null&&rhResultado.grupos[rhSel.grupo]){gravarGrupoRH(rhResultado.grupos[rhSel.grupo],e.target);return;}
     const sel=seleccaoRH(), cmp=rhCore.comparar(sel); if(!cmp.ok){$("rh-salary-status").textContent=cmp.erro;return;}
@@ -815,7 +861,7 @@
   });
   function actualizarTabelaRH(){if(estado.tab==='salarios'&&rhResultado)$("conc-res-body").innerHTML=corpoSalariosRH()||'<tr><td colspan="9" class="empty">Nada nesta lista.</td></tr>';}
   // Seleccionar só um bloco (mês + escalão) dos salários por justificar: substitui a selecção de salários
-  function seleccionarBlocoRH(chave){const bl=(rhResultado?.blocos||[]).find(x=>x.chave===chave);if(!bl)return;rhSel={sal:new Set(bl.salarios.map(x=>String(x.id_lancamento))),lanc:rhSel.lanc||new Set(),mov:rhSel.mov||new Set()};desenharEscaloesRH();actualizarTabelaRH();document.querySelector('[data-rh-bloco="'+CSS.escape(chave)+'"]')?.closest("details")?.setAttribute("open","");$("rh-salary-escaloes").querySelector(".rh-comparacao")?.scrollIntoView({block:"center",behavior:"smooth"});$("rh-salary-status").textContent="Seleccionado: "+rhCore.nomeBloco(bl,rhResultado.comEscalao)+" ("+bl.salarios.length+" salários, "+mt(bl.total/100)+" MT). Escolha agora os débitos do extracto na lista «Extracto».";}
+  function seleccionarBlocoRH(chave){const bl=(rhResultado?.blocos||[]).find(x=>x.chave===chave);if(!bl)return;rhSel={sal:new Set(bl.salarios.map(x=>String(x.id_lancamento))),lanc:rhSel.lanc||new Set(),mov:rhSel.mov||new Set()};rhInd=null;desenharEscaloesRH();actualizarTabelaRH();document.querySelector('[data-rh-bloco="'+CSS.escape(chave)+'"]')?.closest("details")?.setAttribute("open","");$("rh-salary-escaloes").querySelector(".rh-comparacao")?.scrollIntoView({block:"center",behavior:"smooth"});$("rh-salary-status").textContent="Seleccionado: "+rhCore.nomeBloco(bl,rhResultado.comEscalao)+" ("+bl.salarios.length+" salários, "+mt(bl.total/100)+" MT). Escolha agora os débitos do extracto na lista «Extracto».";}
   // Seleccionar uma sugestão para a ver na comparação
   function seleccionarGrupoRH(i){const g=rhResultado?.grupos[i];if(!g)return;rhSel={sal:new Set(),lanc:new Set(),mov:new Set(),grupo:i};desenharEscaloesRH();$("rh-salary-escaloes").querySelector(".rh-comparacao")?.scrollIntoView({block:"nearest",behavior:"smooth"});}
   $("rh-salary-sync").addEventListener("click",()=>sincronizarRH(true));
@@ -952,7 +998,7 @@
     if (b.dataset.res === "gravar-rh") { gravarRH(Number(b.dataset.k),b); return; }
     if (b.dataset.res === "ver-rh") { seleccionarGrupoRH(Number(b.dataset.k)); return; }
     if (b.dataset.res === "sel-bloco") { seleccionarBlocoRH(b.dataset.k); return; }
-    if (b.dataset.res === "limpar-sel") { rhSel={sal:new Set(),lanc:new Set(),mov:new Set()}; desenharEscaloesRH(); actualizarTabelaRH(); return; }
+    if (b.dataset.res === "limpar-sel") { rhSel={sal:new Set(),lanc:new Set(),mov:new Set()}; rhInd=null; desenharEscaloesRH(); actualizarTabelaRH(); return; }
     if (b.dataset.res === "confirmar-fecho") {
       const p = estado.fechoCandidatos?.[Number(b.dataset.k)];
       if (!p || estado.desactualizado || !p.movs.every(id=>(res.fechos || []).includes(id)) || !res.tesourariaSemPar.includes(p.pags[0])) return;

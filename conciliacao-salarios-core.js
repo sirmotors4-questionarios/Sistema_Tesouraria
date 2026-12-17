@@ -229,6 +229,29 @@
     }).sort((a, b) => (b.periodos[0] || "").localeCompare(a.periodos[0] || "") || b.gravado.localeCompare(a.gravado));
   }
 
-  const api = {historico, sugerir, grupoManual, lancamentosSalariais, comparar, eSalario, blocos, nomeBloco, escalao, escalaoDe, escaloesNoTexto, mesesNoTexto};
+
+  // Conciliação individual: cada salário com um débito próprio do mesmo valor (transferência/cheque, não lote bulk).
+  // Janela: desde o 1.º dia do mês do salário até 75 dias depois do fim desse mês. Preferência: nome do colaborador no
+  // descritivo, depois a data mais antiga. Cada débito só serve um salário; os meses mais antigos escolhem primeiro.
+  function individuais(salarios, movimentos) {
+    const dia = (t) => { const m = String(t || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : NaN; };
+    const ms = (movimentos || []).filter((m) => Number(m.valor) < 0 && !bulk(m));
+    const usados = new Set(), pares = [], semDebito = [];
+    const ordem = (salarios || []).slice().sort((a, b) => String(a.periodo || "").localeCompare(String(b.periodo || "")) || String(a.codigo).localeCompare(String(b.codigo), "pt", {numeric: true}));
+    for (const s of ordem) {
+      const v = cents(s.salario_liquido), per = String(s.periodo || ""), nome = norm(s.nome);
+      const ini = /^\d{4}-\d{2}$/.test(per) ? Date.UTC(+per.slice(0, 4), +per.slice(5, 7) - 1, 1) / 86400000 : -Infinity;
+      const fim = /^\d{4}-\d{2}$/.test(per) ? Date.UTC(+per.slice(0, 4), +per.slice(5, 7), 0) / 86400000 + 75 : Infinity;
+      const temNome = (m) => nome.length >= 8 && norm(m.descricao).includes(nome);
+      const cands = ms.filter((m) => !usados.has(m.id) && cents(-m.valor) === v && (() => { const d = dia(m.data); return !Number.isFinite(d) || (d >= ini && d <= fim); })())
+        .sort((a, b) => (temNome(b) - temNome(a)) || String(a.data).localeCompare(String(b.data)));
+      if (!v || !cands.length) { semDebito.push(s); continue; }
+      const m = cands[0]; usados.add(m.id);
+      pares.push({salario: s, movimento: m, porNome: temNome(m), alternativas: cands.length - 1});
+    }
+    return {pares, semDebito};
+  }
+
+  const api = {individuais, historico, sugerir, grupoManual, lancamentosSalariais, comparar, eSalario, blocos, nomeBloco, escalao, escalaoDe, escaloesNoTexto, mesesNoTexto};
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.TES_SALARIOS_CORE = api;
 })(typeof window !== "undefined" ? window : globalThis);
