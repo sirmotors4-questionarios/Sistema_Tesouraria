@@ -738,15 +738,23 @@
     const empresa=r.empresa, pagadora=r.pagadora||empresa, total=pares.reduce((n,p)=>n+Number(p.salario.salario_liquido),0);
     if(!confirm("Gravar "+pares.length+" conciliação(ões) individual(is) da "+empresa+(pagadora!==empresa?" (pago pela "+pagadora+")":"")+"?\n\nTotal: "+mt(total)+" MT\nCada salário fica ligado ao seu próprio débito."))return;
     b.disabled=true;const status=$("rh-salary-status");let feitos=0;
+    const progresso=()=>{const t="A gravar "+feitos+" de "+pares.length+"… não feche a página.";status.textContent=t;b.textContent=t;};
+    const marcar=(p,id,per)=>sessao.conciliacoes.push({ID_Movimento:p.movimento.idBase,Tipo_Documento:"salario",ID_Grupo_Salarial:id},{ID_Documento:p.salario.id_lancamento,Tipo_Documento:"salario",ID_Grupo_Salarial:id,Empresa_RH:empresa,Periodo_RH:per});
+    const itens=pares.map(p=>({p,id:crypto.randomUUID(),per:p.salario.periodo||r.periodo}));
     try{
-      for(const p of pares){
-        const id=crypto.randomUUID(), per=p.salario.periodo||r.periodo;
-        status.textContent="A gravar "+(feitos+1)+" de "+pares.length+"…";
-        await ctx().escrever({operacao:"banco.conciliar_salarios",id_pedido:crypto.randomUUID(),id_grupo:id,empresa,empresa_pagadora:pagadora,periodo:per,metodo:"Individual",salarios:[p.salario],lancamentos:[],movimentos:[p.movimento.idBase]});
-        sessao.conciliacoes.push({ID_Movimento:p.movimento.idBase,Tipo_Documento:"salario",ID_Grupo_Salarial:id},{ID_Documento:p.salario.id_lancamento,Tipo_Documento:"salario",ID_Grupo_Salarial:id,Empresa_RH:empresa,Periodo_RH:per});
-        feitos++;
+      progresso();
+      // Em lotes de 10 por pedido (banco.conciliar_salarios_individuais); com um script antigo, um pedido por salário
+      let porLote=true;
+      for(let k=0;k<itens.length;){
+        const lote=porLote?itens.slice(k,k+10):[itens[k]];
+        try{
+          if(porLote)await ctx().escrever({operacao:"banco.conciliar_salarios_individuais",id_pedido:crypto.randomUUID(),empresa,empresa_pagadora:pagadora,metodo:"Individual",
+            grupos:lote.map(x=>({id_grupo:x.id,periodo:x.per,salarios:[x.p.salario],lancamentos:[],movimentos:[x.p.movimento.idBase]}))});
+          else await ctx().escrever({operacao:"banco.conciliar_salarios",id_pedido:crypto.randomUUID(),id_grupo:lote[0].id,empresa,empresa_pagadora:pagadora,periodo:lote[0].per,metodo:"Individual",salarios:[lote[0].p.salario],lancamentos:[],movimentos:[lote[0].p.movimento.idBase]});
+        }catch(e){if(porLote&&/OPERACAO_DESCONHECIDA|não suportada/i.test(e.message)){porLote=false;continue;}throw e;}
+        lote.forEach(x=>marcar(x.p,x.id,x.per));feitos+=lote.length;k+=lote.length;progresso();
       }
-    }catch(e){erroRH((feitos?feitos+" gravada(s) antes do erro. ":"")+e.message,b);}
+    }catch(e){erroRH((feitos?feitos+" gravada(s) antes do erro; as restantes ficam por gravar. ":"")+e.message,b);}
     rhInd=null;rhSel={sal:new Set(),lanc:new Set(),mov:new Set()};
     try{await ctx().recarregarBase();}catch{}
     executar();estado.tab="salarios";desenharResultado();avisarBancos();

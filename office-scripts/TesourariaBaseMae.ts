@@ -163,6 +163,22 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
   } catch { return fim("PEDIDO_INVALIDO", "O pedido não é JSON válido (recebido: «" + texto(pedido).slice(0, 60) + "»)." + DICA); }
   r.operacao = texto(p.operacao);
   if (!r.operacao) return fim("PEDIDO_SEM_OPERACAO", "O pedido chegou sem «operacao» (recebido: «" + texto(pedido).slice(0, 80) + "»)." + DICA);
+  // Várias conciliações salariais individuais num só pedido (cada uma é um banco.conciliar_salarios completo, com as
+  // mesmas validações e a sua própria reserva do livro). Pára no primeiro erro; repetir é seguro (idempotente por grupo).
+  if (r.operacao === "banco.conciliar_salarios_individuais") {
+    const gs = (Array.isArray(p.grupos) ? p.grupos : []) as Registo[];
+    if (!gs.length || gs.length > 25) return fim("VALIDACAO", "Indique entre 1 e 25 grupos individuais.");
+    const feitos: string[] = [];
+    for (let i = 0; i < gs.length; i++) {
+      const g = gs[i];
+      const sub: Registo = { ...g, operacao: "banco.conciliar_salarios", id_pedido: texto(p.id_pedido) + "-" + texto(g.id_grupo), empresa: p.empresa, empresa_pagadora: p.empresa_pagadora, metodo: texto(g.metodo) || texto(p.metodo) || "Individual" };
+      const rs = main(workbook, JSON.stringify(sub));
+      if (!rs.sucesso) { r.ligacoes = feitos.length; r.erros = feitos; return fim(rs.codigo, "Gravadas " + feitos.length + " de " + gs.length + ". Falhou o grupo " + texto(g.id_grupo) + ": " + rs.mensagem); }
+      feitos.push(texto(g.id_grupo)); r.novos += rs.novos;
+    }
+    r.sucesso = true; r.ligacoes = feitos.length; r.erros = [];
+    return fim("OK", feitos.length + " conciliação(ões) salarial(is) individual(is) gravada(s).");
+  }
   if (GRAVAM.indexOf(r.operacao) >= 0) {
     const idPedido = texto(p.id_pedido) || String(t0) + "-" + String(Math.random()).slice(2, 8);
     const ocupado = reservar(workbook, idPedido, r.operacao);
