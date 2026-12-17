@@ -661,7 +661,7 @@
       const usadosL=new Set();
       for(const g of rhResultado.grupos){const c=rhResultado.lancamentos.filter(l=>!usadosL.has(l.chave)&&Math.round(l.valor*100)===Math.round(g.valor*100));if(c.length===1){g.lancamentos=c;usadosL.add(c[0].chave);}else g.lancamentos=[];}
       rhResultado.grupos.forEach(g=>g.id=crypto.randomUUID());
-      status.textContent=(periodos.length>1?periodos.length+" meses · ":"")+data.salarios.length+" salários · "+(rhResultado.comEscalao?"com escalão do RH · ":"o RH não indica o escalão (blocos = mês inteiro) · ")+movs.length+" débitos elegíveis da empresa · RH actualizado às "+data.actualizado.toLocaleTimeString()+" · Sugestões sujeitas a confirmação."+(!movs.length?" Confirme a empresa no cadastro das contas e os movimentos sem correspondência.":"");
+      status.textContent=(periodos.length>1?periodos.length+" meses · ":"")+data.salarios.length+" salários · "+(rhResultado.comEscalao?"com escalão do RH · ":"o RH não indica o escalão (blocos = mês inteiro) · ")+movs.length+" débitos elegíveis da "+pagadora+(pagadora!==empresa?" (pagadora)":"")+" · RH actualizado às "+data.actualizado.toLocaleTimeString()+" · Sugestões sujeitas a confirmação."+(!movs.length?" Confirme a empresa no cadastro das contas e os movimentos sem correspondência.":"");
       $("rh-salary-state").textContent="Consulta validada às "+data.actualizado.toLocaleTimeString();
       estado.tab="salarios";desenharResultado();
     }catch(e){if(v===rhVersao){status.textContent=e.message;desenharResultado();}}finally{buttons.forEach(b=>b.disabled=false);}
