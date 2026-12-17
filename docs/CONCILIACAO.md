@@ -266,3 +266,11 @@ da Indigena ou da Metrobus pagos pela SIR). No separador Salários, «Pago por»
 do extracto) e lançamentos da categoria Salário entram na comparação; por omissão é a própria empresa do RH. O Office
 Script recebe `empresa_pagadora`, valida os débitos contra as contas dessa empresa e regista «pago pela …» em Motivos;
 `Empresa_RH` continua a ser a empresa dos salários.
+
+### Histórico das conciliações salariais
+
+No separador Salários, «Histórico de conciliações salariais» lê tbl_ConciliacaoBancaria e agrupa por
+ID_Grupo_Salarial. Um lote aparece numa só linha (mês, método, nº de salários, débitos, total, «pago pela …») e abre
+para mostrar código, nome, mês e valor de cada salário; um grupo com um só salário (pagamento individual) aparece
+directamente com o nome. Filtros por empresa (segue a «Empresa RH») e ano. Os salários por justificar também se agrupam
+por mês. Só leitura: não altera a base.
