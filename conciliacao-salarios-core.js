@@ -55,7 +55,7 @@
     }
     return [...mapa.values()].sort((a, b) => a.periodo.localeCompare(b.periodo) || a.escalao - b.escalao);
   }
-  const nomeBloco = (b) => (b.escalao ? b.escalao + "º escalão" : "mês completo") + (b.periodo ? " " + MESES[Number(b.periodo.slice(5, 7)) - 1]?.replace("marco", "março") + " " + b.periodo.slice(0, 4) : "");
+  const nomeBloco = (b, comEscalao) => (b.escalao ? b.escalao + "º escalão" : comEscalao ? "sem escalão" : "mês completo") + (b.periodo ? " " + MESES[Number(b.periodo.slice(5, 7)) - 1]?.replace("marco", "março") + " " + b.periodo.slice(0, 4) : "");
 
   function combinacoes(lista, alvo, max, aceitar) {
     const out = [];
@@ -143,7 +143,7 @@
       if (!limite && hit?.count === 1) add("Bulk parcial", hit.indices.map((i) => ss[i]), [m]);
     }
     const pendentes = livresSal();
-    return {grupos, pendentes, blocos: blocos(pendentes), comEscalao: rows.some((s) => escalaoDe(s) > 0), movimentosPendentes: ms.filter((m) => !usados.has(m.id))};
+    return {grupos, pendentes, blocos: blocos(pendentes), comEscalao: rows.some((s) => escalaoDe(s) > 0), semEscalao: rows.filter((s) => !(escalaoDe(s) > 0)).length, movimentosPendentes: ms.filter((m) => !usados.has(m.id))};
   }
 
   // Grupo escolhido pelo utilizador: válido só com totais iguais, sem repetições.
