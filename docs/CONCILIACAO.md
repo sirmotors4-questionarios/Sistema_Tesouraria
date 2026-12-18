@@ -303,3 +303,10 @@ O mapa separa os movimentos pela natureza dos separadores: despesas e pagamentos
 TPA/VD (incluindo VD conciliadas) e encargos bancários. Conciliados: pelo Tipo_Documento gravado; por conciliar: pelas
 mesmas regras do motor (encargoBancario, fechoTPA, pagamento em massa de salários). Os encargos bancários ficam
 justificados pela natureza e fora do «por conciliar», como no resumo da conciliação. Selector «Natureza» no mapa.
+
+### «Tesouraria sem correspondência» focada no período
+
+Mostra as saídas cuja Data de Saída está dentro do período escolhido (a tolerância de dias continua a servir só para
+emparelhar) e os recibos apenas quando há no extracto do período um crédito livre com o mesmo valor, mesmo que o recibo
+tenha sido emitido noutro mês (os recibos são procurados até 60 dias antes/depois). Os restantes documentos continuam
+disponíveis na associação manual. Os contadores do resumo e do separador seguem a mesma regra.
