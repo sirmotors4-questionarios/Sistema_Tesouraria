@@ -175,7 +175,9 @@
     $("conc-passo2").hidden = false;
     $("conc-passo3").hidden = !estado.movimentos.length;
     const datas = estado.movimentos.map((m) => m.data).sort();
-    if (datas.length) { $("conc-de").value = datas[0]; $("conc-ate").value = datas[datas.length - 1]; }
+    anosConciliacao(datas);
+    if (periodoConc.intervalo) { if (datas.length) { $("conc-de").value = datas[0]; $("conc-ate").value = datas[datas.length - 1]; } }
+    else aplicarAnoConciliacao(false);
     desenharMovimentos(); invalidar();
   }
   $("conc-ficheiro").addEventListener("change", (e) => ler(e.target.files[0]));
@@ -231,6 +233,30 @@
   }
   const baseEstado = (t, tipo = "") => { const p = $("conc-base-estado"); p.textContent = t; p.className = "note " + tipo; };
   const estadosFinais = ["Completo", "Sem movimentos novos"];
+  // ---------- Período da conciliação: por omissão o ano (actual); «Intervalo» mostra De / Até ----------
+  const periodoConc={intervalo:false};
+  function anosConciliacao(datas){
+    const sel=$("conc-ano"), actual=sel.value, hoje=new Date().getFullYear();
+    const anos=[...new Set([hoje,...(datas||[]).map(d=>Number(String(d).slice(0,4))).filter(a=>a>2000)])].sort((a,b)=>b-a);
+    sel.replaceChildren(...anos.map(a=>new Option(String(a),String(a))));
+    sel.value=anos.map(String).includes(actual)?actual:String(hoje);
+  }
+  function aplicarAnoConciliacao(avisar=true){
+    const a=$("conc-ano").value; if(!a)return;
+    $("conc-de").value=a+"-01-01"; $("conc-ate").value=a+"-12-31";
+    if(avisar)for(const id of ["conc-de","conc-ate"])$(id).dispatchEvent(new Event("change"));
+  }
+  function modoIntervalo(ligar){
+    periodoConc.intervalo=ligar;
+    document.querySelectorAll(".conc-intervalo-campo").forEach(e=>e.hidden=!ligar);
+    $("conc-ano-wrap").hidden=ligar;
+    const b=$("conc-intervalo"); b.textContent=ligar?"Ano inteiro":"Intervalo"; b.setAttribute("aria-pressed",String(ligar));
+    b.title=ligar?"Voltar a conciliar o ano inteiro":"Escolher datas De / Até em vez do ano inteiro";
+    if(!ligar)aplicarAnoConciliacao();
+  }
+  $("conc-ano").addEventListener("change",()=>aplicarAnoConciliacao());
+  $("conc-intervalo").addEventListener("click",()=>modoIntervalo(!periodoConc.intervalo));
+  anosConciliacao([]); aplicarAnoConciliacao(false);
   // ---------- Mapa da conciliação: conta × mês, completo / parcial / por conciliar, com a natureza ----------
   let mapaAno=null;
   const FAM_NOME={despesas:"Despesas e pagamentos",recebimentos:"Recebimentos",salarios:"Salários",fechos:"Fechos TPA / VD",encargos:"Encargos bancários",outros:"Outros"};
@@ -266,6 +292,7 @@
     el.querySelectorAll("[data-mapa]").forEach(b=>b.addEventListener("click",()=>{
       const [conta,per]=b.dataset.mapa.split("|"),[a,m]=per.split("-").map(Number),fim=new Date(Date.UTC(a,m,0)).toISOString().slice(0,10);
       const sel=$("conc-conta"); if([...sel.options].some(o=>o.value===conta)){sel.value=conta;sel.dispatchEvent(new Event("change"));}
+      if(!periodoConc.intervalo)modoIntervalo(true);
       for(const [id,v] of [["conc-de",per+"-01"],["conc-ate",fim]]){const i=$(id);i.value=v;i.dispatchEvent(new Event("input"));i.dispatchEvent(new Event("change"));}
       $("conc-conta").closest(".panel")?.scrollIntoView({block:"start",behavior:"smooth"});
     }));

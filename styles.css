@@ -630,3 +630,6 @@ body.tes-a-carregar{overflow:hidden}
 .conc-mapa-falta{font-weight:700;color:#92400e;padding:0 8px;white-space:nowrap}
 .conc-mapa-ano{display:flex;align-items:center;gap:6px;font-size:13px}
 .conc-mapa-filtros{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.conc-intervalo-btn{align-self:flex-end}
+.conc-intervalo-btn[aria-pressed="true"]{background:#fef2f2;border-color:#c8102e}
+.conc-intervalo-campo[hidden],#conc-ano-wrap[hidden]{display:none!important}
