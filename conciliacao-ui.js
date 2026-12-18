@@ -231,6 +231,42 @@
   }
   const baseEstado = (t, tipo = "") => { const p = $("conc-base-estado"); p.textContent = t; p.className = "note " + tipo; };
   const estadosFinais = ["Completo", "Sem movimentos novos"];
+  // ---------- Mapa da conciliação: conta × mês, completo / parcial / por conciliar, com a natureza ----------
+  let mapaAno=null;
+  const NATUREZA={despesa:"despesas",pagamento:"pagamentos",recibo:"recibos",salario:"salários",encargo:"encargos bancários",fecho:"fechos TPA/VD",transferencia:"transferências"};
+  const MESES_CURTOS=["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+  function desenharMapa(){
+    const el=$("conc-estado-mapa"); if(!el)return;
+    const movs=movimentosBase(); if(!movs.length){el.innerHTML='<p class="note">'+(ctx().ligado()?"Ainda não há movimentos bancários gravados na base mãe.":"Ligue a Tesouraria para ver o mapa.")+'</p>';$("conc-estado-ano").replaceChildren();return;}
+    const mapa=C.mapaConciliacao(movs,conciliacoesBase());
+    const anos=[...new Set([...mapa.values()].map(x=>Number(x.periodo.slice(0,4))))].sort((a,b)=>b-a);
+    const ano=anos.includes(mapaAno)?mapaAno:anos[0];
+    $("conc-estado-ano").replaceChildren(...anos.map(a=>{const o=new Option(String(a),String(a));o.selected=a===ano;return o;}));
+    const nomes=new Map(contasActivas().map(c=>[String(c.ID_Conta),contaTexto(c)]));
+    ctx().contas().forEach(c=>{const id=String(c.ID_Conta??"");if(id&&!nomes.has(id))nomes.set(id,contaTexto(c));});
+    const contas=[...new Set([...mapa.values()].filter(x=>x.periodo.startsWith(ano+"-")).map(x=>x.conta))].sort((a,b)=>(nomes.get(a)||a).localeCompare(nomes.get(b)||b));
+    const nat=x=>Object.entries(x.porTipo).sort((a,b)=>b[1]-a[1]).map(([t,n])=>n+" "+(NATUREZA[t]||t)).join(", ");
+    let tot=0,feitos=0;
+    const linhas=contas.map(conta=>{let falta=0;
+      const cels=MESES_CURTOS.map((_,i)=>{const per=ano+"-"+String(i+1).padStart(2,"0"),x=mapa.get(conta+"|"+per);if(!x)return '<td class="rh-est vazio">—</td>';
+        tot+=x.total;feitos+=x.conciliados;const f=x.total-x.conciliados;falta+=f;
+        const tit=(nomes.get(conta)||conta||"Sem conta")+" · "+MESES_CURTOS[i]+" "+ano+"\n"+x.total+" movimentos, "+x.conciliados+" conciliados"+(x.conciliados?" ("+nat(x)+")":"")+(f?"\nPor conciliar: "+x.porConciliarDebitos+" débito(s), "+x.porConciliarCreditos+" crédito(s)":"\nCompleto");
+        const txt=x.estado==="completo"?"✓":f+"";
+        return '<td class="rh-est '+(x.estado==="completo"?"ok":x.estado==="parcial"?"parcial":"falta")+'"><button type="button" data-mapa="'+esc(conta)+'|'+per+'" title="'+esc(tit)+'">'+txt+'</button></td>';}).join("");
+      return '<tr><th title="'+esc(nomes.get(conta)||conta)+'">'+esc((nomes.get(conta)||conta||"Sem conta").slice(0,38))+'</th>'+cels+'<td class="num conc-mapa-falta">'+(falta?falta:"✓")+'</td></tr>';}).join("");
+    const pct=tot?Math.floor(feitos*1000/tot)/10:0;
+    el.innerHTML='<p class="note"><strong>'+ano+':</strong> '+tot.toLocaleString("pt-PT")+' movimentos no extracto, '+feitos.toLocaleString("pt-PT")+' conciliados ('+pct.toLocaleString("pt-PT")+'%), '+(tot-feitos).toLocaleString("pt-PT")+' por conciliar.</p>'
+      +'<div class="rh-est-wrap"><table class="rh-est-tab conc-mapa-tab"><thead><tr><th>Conta</th>'+MESES_CURTOS.map(m=>'<th>'+m+'</th>').join("")+'<th>Por conciliar</th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
+      +'<p class="note"><span class="rh-est-leg ok">✓</span> completo · <span class="rh-est-leg parcial">N</span> parcial, faltam N movimentos · <span class="rh-est-leg falta">N</span> nada conciliado (N movimentos) · — sem extracto. Passe o rato para ver a natureza (despesas, recibos, salários…); clique para conciliar essa conta e mês.</p>';
+    el.querySelectorAll("[data-mapa]").forEach(b=>b.addEventListener("click",()=>{
+      const [conta,per]=b.dataset.mapa.split("|"),[a,m]=per.split("-").map(Number),fim=new Date(Date.UTC(a,m,0)).toISOString().slice(0,10);
+      const sel=$("conc-conta"); if([...sel.options].some(o=>o.value===conta)){sel.value=conta;sel.dispatchEvent(new Event("change"));}
+      for(const [id,v] of [["conc-de",per+"-01"],["conc-ate",fim]]){const i=$(id);i.value=v;i.dispatchEvent(new Event("input"));i.dispatchEvent(new Event("change"));}
+      $("conc-conta").closest(".panel")?.scrollIntoView({block:"start",behavior:"smooth"});
+    }));
+  }
+  $("conc-estado-ano")?.addEventListener("change",e=>{mapaAno=Number(e.target.value);desenharMapa();});
+  document.addEventListener("tes:bancos",()=>desenharMapa());
   function desenharBase() {
     const painel = $("conc-base");
     if (!estado.leitura || estado.origem === "base" || !estado.movimentos.length) { painel.hidden = true; return; }
@@ -1204,7 +1240,7 @@
 
   // ---------- Arranque ----------
   function modo() { $("conc-modo").textContent = escrita() ? "Grava na base mãe pelo Power Automate" : ctx().ligado() ? "Consulta ligada · sem endpoint de escrita" : "Modo demonstração · não grava"; }
-  document.addEventListener("tes:contexto", () => { preencherContas(); modo(); desenharBase(); invalidar(); });
+  document.addEventListener("tes:contexto", () => { preencherContas(); modo(); desenharBase(); invalidar(); desenharMapa(); });
   modo();
   document.querySelector('[data-view="conciliacao"]')?.addEventListener("click", preencherContas);
   preencherContas();
