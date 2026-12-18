@@ -298,3 +298,8 @@ tbl_MovimentosBancarios com os já conciliados em tbl_ConciliacaoBancaria (por I
 (faltam N) ou nada conciliado (N movimentos), e a coluna «Por conciliar» por conta. Ao passar o rato, a natureza do que
 está conciliado (despesas, pagamentos, recibos, salários, encargos…) e os débitos/créditos em falta; clicar escolhe a
 conta e o mês para conciliar. Só leitura.
+
+O mapa separa os movimentos pela natureza dos separadores: despesas e pagamentos, recebimentos, salários, fechos
+TPA/VD (incluindo VD conciliadas) e encargos bancários. Conciliados: pelo Tipo_Documento gravado; por conciliar: pelas
+mesmas regras do motor (encargoBancario, fechoTPA, pagamento em massa de salários). Os encargos bancários ficam
+justificados pela natureza e fora do «por conciliar», como no resumo da conciliação. Selector «Natureza» no mapa.
