@@ -629,3 +629,4 @@ body.tes-a-carregar{overflow:hidden}
 .conc-mapa-tab tbody th{max-width:260px;overflow:hidden;text-overflow:ellipsis;font-size:12px}
 .conc-mapa-falta{font-weight:700;color:#92400e;padding:0 8px;white-space:nowrap}
 .conc-mapa-ano{display:flex;align-items:center;gap:6px;font-size:13px}
+.conc-mapa-filtros{display:flex;gap:14px;flex-wrap:wrap;align-items:center}

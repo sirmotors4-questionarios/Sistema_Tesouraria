@@ -1021,7 +1021,13 @@
 
 
   // Mapa da conciliação: por conta e mês, quantos movimentos do extracto (tbl_MovimentosBancarios) estão conciliados
-  // (ID_Movimento em tbl_ConciliacaoBancaria) e de que natureza (Tipo_Documento: despesa, pagamento, recibo, salário…).
+  // (ID_Movimento em tbl_ConciliacaoBancaria), separados pela mesma natureza dos separadores da conciliação:
+  // despesas/pagamentos, recebimentos, salários, fechos TPA/VD e encargos bancários. Os encargos bancários ficam
+  // justificados pela própria natureza (como no resumo da conciliação) e não contam como «por conciliar».
+  const FAMILIAS = ["despesas", "recebimentos", "salarios", "fechos", "encargos", "outros"];
+  function familiaDoTipo(t) {
+    return t === "despesa" || t === "pagamento" ? "despesas" : t === "recibo" ? "recebimentos" : t === "salario" ? "salarios" : t === "vd" || t === "fecho" ? "fechos" : t === "encargo" ? "encargos" : "outros";
+  }
   function mapaConciliacao(movimentos, conciliacoes) {
     const dataIso = (v) => {
       if (v instanceof Date) return v.toISOString().slice(0, 10);
@@ -1042,13 +1048,20 @@
       if (!id || !d) continue;
       const k = conta + "|" + d.slice(0, 7);
       let x = out.get(k);
-      if (!x) out.set(k, x = {conta, periodo: d.slice(0, 7), total: 0, conciliados: 0, debitos: 0, creditos: 0, porConciliarDebitos: 0, porConciliarCreditos: 0, porTipo: {}});
-      const v = Number(m.Valor) || 0, conc = natureza.has(id);
-      x.total++; if (v < 0) x.debitos++; else x.creditos++;
-      if (conc) { x.conciliados++; for (const t of natureza.get(id)) x.porTipo[t] = (x.porTipo[t] || 0) + 1; }
-      else if (v < 0) x.porConciliarDebitos++; else x.porConciliarCreditos++;
+      if (!x) { out.set(k, x = {conta, periodo: d.slice(0, 7), total: 0, conciliados: 0, encargos: 0, porConciliarDebitos: 0, porConciliarCreditos: 0, porTipo: {}, familias: {}}); FAMILIAS.forEach((f) => (x.familias[f] = {total: 0, conciliados: 0})); }
+      const v = Number(m.Valor) || 0, conc = natureza.has(id), mv = {descricao: m.Descricao ?? m.Descritivo ?? "", valor: v};
+      let fam;
+      if (conc) { const tipos = [...natureza.get(id)]; fam = familiaDoTipo(tipos[0]); for (const t of tipos) x.porTipo[t] = (x.porTipo[t] || 0) + 1; }
+      else if (v < 0 && encargoBancario(mv)) fam = "encargos";
+      else if (fechoTPA(mv)) fam = "fechos";
+      else if (v < 0 && /\b(salari|bulk payment|pagto\. massa|ordenado)/i.test(chaveTexto(mv.descricao))) fam = "salarios";
+      else fam = v < 0 ? "despesas" : "recebimentos";
+      const f = x.familias[fam]; f.total++;
+      if (fam === "encargos") { f.conciliados++; x.encargos++; continue; } // justificados pela natureza
+      x.total++; if (conc) { x.conciliados++; f.conciliados++; } else if (v < 0) x.porConciliarDebitos++; else x.porConciliarCreditos++;
     }
-    for (const x of out.values()) x.estado = x.conciliados >= x.total ? "completo" : x.conciliados > 0 ? "parcial" : "por conciliar";
+    const est = (t, c) => (c >= t ? "completo" : c > 0 ? "parcial" : "por conciliar");
+    for (const x of out.values()) { x.estado = x.total ? est(x.total, x.conciliados) : "completo"; for (const f of FAMILIAS) x.familias[f].estado = est(x.familias[f].total, x.familias[f].conciliados); }
     return out;
   }
   return Object.freeze({eSalario, numero, data, campoDoCabecalho, detectarCabecalho, matrizParaMovimentos, linhasPdfParaMatriz,

@@ -233,6 +233,7 @@
   const estadosFinais = ["Completo", "Sem movimentos novos"];
   // ---------- Mapa da conciliação: conta × mês, completo / parcial / por conciliar, com a natureza ----------
   let mapaAno=null;
+  const FAM_NOME={despesas:"Despesas e pagamentos",recebimentos:"Recebimentos",salarios:"Salários",fechos:"Fechos TPA / VD",encargos:"Encargos bancários",outros:"Outros"};
   const NATUREZA={despesa:"despesas",pagamento:"pagamentos",recibo:"recibos",salario:"salários",encargo:"encargos bancários",fecho:"fechos TPA/VD",transferencia:"transferências"};
   const MESES_CURTOS=["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
   function desenharMapa(){
@@ -245,19 +246,23 @@
     const nomes=new Map(contasActivas().map(c=>[String(c.ID_Conta),contaTexto(c)]));
     ctx().contas().forEach(c=>{const id=String(c.ID_Conta??"");if(id&&!nomes.has(id))nomes.set(id,contaTexto(c));});
     const contas=[...new Set([...mapa.values()].filter(x=>x.periodo.startsWith(ano+"-")).map(x=>x.conta))].sort((a,b)=>(nomes.get(a)||a).localeCompare(nomes.get(b)||b));
+    const fam=$("conc-estado-nat")?.value||"";
+    // Valores da célula conforme a natureza escolhida (os encargos bancários ficam justificados pela natureza)
+    const val=x=>fam?x.familias[fam]:{total:x.total,conciliados:x.conciliados};
+    const linhasFam=x=>Object.entries(x.familias).filter(([,f])=>f.total).map(([k,f])=>FAM_NOME[k]+": "+(k==="encargos"?f.total+" justificado(s)":f.conciliados+" de "+f.total+(f.conciliados>=f.total?" ✓":""))).join("\n");
     const nat=x=>Object.entries(x.porTipo).sort((a,b)=>b[1]-a[1]).map(([t,n])=>n+" "+(NATUREZA[t]||t)).join(", ");
     let tot=0,feitos=0;
     const linhas=contas.map(conta=>{let falta=0;
-      const cels=MESES_CURTOS.map((_,i)=>{const per=ano+"-"+String(i+1).padStart(2,"0"),x=mapa.get(conta+"|"+per);if(!x)return '<td class="rh-est vazio">—</td>';
-        tot+=x.total;feitos+=x.conciliados;const f=x.total-x.conciliados;falta+=f;
-        const tit=(nomes.get(conta)||conta||"Sem conta")+" · "+MESES_CURTOS[i]+" "+ano+"\n"+x.total+" movimentos, "+x.conciliados+" conciliados"+(x.conciliados?" ("+nat(x)+")":"")+(f?"\nPor conciliar: "+x.porConciliarDebitos+" débito(s), "+x.porConciliarCreditos+" crédito(s)":"\nCompleto");
-        const txt=x.estado==="completo"?"✓":f+"";
-        return '<td class="rh-est '+(x.estado==="completo"?"ok":x.estado==="parcial"?"parcial":"falta")+'"><button type="button" data-mapa="'+esc(conta)+'|'+per+'" title="'+esc(tit)+'">'+txt+'</button></td>';}).join("");
+      const cels=MESES_CURTOS.map((_,i)=>{const per=ano+"-"+String(i+1).padStart(2,"0"),x=mapa.get(conta+"|"+per),v=x&&val(x);if(!x||!v.total)return '<td class="rh-est vazio">—</td>';
+        tot+=v.total;feitos+=v.conciliados;const f=fam==="encargos"?0:v.total-v.conciliados;falta+=f;
+        const tit=(nomes.get(conta)||conta||"Sem conta")+" · "+MESES_CURTOS[i]+" "+ano+"\n"+linhasFam(x)+(f?"\nPor conciliar: "+x.porConciliarDebitos+" débito(s), "+x.porConciliarCreditos+" crédito(s)":"");
+        const estado=f===0?"completo":v.conciliados>0?"parcial":"por conciliar", txt=estado==="completo"?(fam==="encargos"?String(v.total):"✓"):f+"";
+        return '<td class="rh-est '+(estado==="completo"?"ok":estado==="parcial"?"parcial":"falta")+'"><button type="button" data-mapa="'+esc(conta)+'|'+per+'" title="'+esc(tit)+'">'+txt+'</button></td>';}).join("");
       return '<tr><th title="'+esc(nomes.get(conta)||conta)+'">'+esc((nomes.get(conta)||conta||"Sem conta").slice(0,38))+'</th>'+cels+'<td class="num conc-mapa-falta">'+(falta?falta:"✓")+'</td></tr>';}).join("");
-    const pct=tot?Math.floor(feitos*1000/tot)/10:0;
-    el.innerHTML='<p class="note"><strong>'+ano+':</strong> '+tot.toLocaleString("pt-PT")+' movimentos no extracto, '+feitos.toLocaleString("pt-PT")+' conciliados ('+pct.toLocaleString("pt-PT")+'%), '+(tot-feitos).toLocaleString("pt-PT")+' por conciliar.</p>'
+    const pct=tot?Math.floor(feitos*1000/tot)/10:0, encAno=[...mapa.values()].filter(x=>x.periodo.startsWith(ano+"-")).reduce((n,x)=>n+x.encargos,0);
+    el.innerHTML='<p class="note"><strong>'+ano+(fam?' · '+FAM_NOME[fam]:'')+':</strong> '+(fam==="encargos"?tot.toLocaleString("pt-PT")+' encargos bancários, justificados pela natureza (não entram no «por conciliar»).':tot.toLocaleString("pt-PT")+' movimentos, '+feitos.toLocaleString("pt-PT")+' conciliados ('+pct.toLocaleString("pt-PT")+'%), '+(tot-feitos).toLocaleString("pt-PT")+' por conciliar'+(fam?'':' · '+encAno.toLocaleString("pt-PT")+' encargos bancários à parte')+'.')+'</p>'
       +'<div class="rh-est-wrap"><table class="rh-est-tab conc-mapa-tab"><thead><tr><th>Conta</th>'+MESES_CURTOS.map(m=>'<th>'+m+'</th>').join("")+'<th>Por conciliar</th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
-      +'<p class="note"><span class="rh-est-leg ok">✓</span> completo · <span class="rh-est-leg parcial">N</span> parcial, faltam N movimentos · <span class="rh-est-leg falta">N</span> nada conciliado (N movimentos) · — sem extracto. Passe o rato para ver a natureza (despesas, recibos, salários…); clique para conciliar essa conta e mês.</p>';
+      +'<p class="note"><span class="rh-est-leg ok">✓</span> completo · <span class="rh-est-leg parcial">N</span> parcial, faltam N movimentos · <span class="rh-est-leg falta">N</span> nada conciliado (N movimentos) · — sem extracto. Os encargos bancários ficam à parte, justificados pela natureza. Use «Natureza» para ver só despesas, recebimentos, salários, fechos TPA/VD ou encargos; passe o rato para o detalhe e clique para conciliar essa conta e mês.</p>';
     el.querySelectorAll("[data-mapa]").forEach(b=>b.addEventListener("click",()=>{
       const [conta,per]=b.dataset.mapa.split("|"),[a,m]=per.split("-").map(Number),fim=new Date(Date.UTC(a,m,0)).toISOString().slice(0,10);
       const sel=$("conc-conta"); if([...sel.options].some(o=>o.value===conta)){sel.value=conta;sel.dispatchEvent(new Event("change"));}
@@ -266,6 +271,7 @@
     }));
   }
   $("conc-estado-ano")?.addEventListener("change",e=>{mapaAno=Number(e.target.value);desenharMapa();});
+  $("conc-estado-nat")?.addEventListener("change",()=>desenharMapa());
   document.addEventListener("tes:bancos",()=>desenharMapa());
   function desenharBase() {
     const painel = $("conc-base");
