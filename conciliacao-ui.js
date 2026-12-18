@@ -512,7 +512,7 @@
     if (BASE) {
       const d = BD ? BD.dados() : {recibos: T("tbl_Recibos"), ligacoes: T("tbl_RecebimentosBanco")};
       const ligados = [...d.ligacoes.map((l) => l.ID_Recibo), ...gravadas.filter((l) => String(l.Tipo_Documento) === "recibo").map((l) => l.ID_Documento)];
-      const rr = BASE.recibosConciliacao({recibos: d.recibos, recebimentos: T("tbl_recebimentos"), de, ate, toleranciaDias: tol, ligados,
+      const rr = BASE.recibosConciliacao({recibos: d.recibos, recebimentos: T("tbl_recebimentos"), de, ate, toleranciaDias: Math.max(tol, 60), ligados, // recibo emitido noutro mês ainda pode justificar um crédito deste
         conta: conta.id ? {idConta: conta.id, designacao: conta.designacao, numero: conta.numero} : null});
       recibos = rr.recibos; avisos = rr.avisos;
     }
@@ -520,6 +520,18 @@
     const despesasLivres = despesas.filter((p) => !(p.idDocumento && docConc.has(p.tipo + "|" + p.idDocumento)) && !(p.idDespesa && docConc.has("despesa|" + p.idDespesa)));
     const recibosLivres = recibos.filter((p) => !docConc.has("recibo|" + p.idRecibo));
     return {despesasLivres, recibosLivres, jaConciliados: despesas.length - despesasLivres.length + recibos.length - recibosLivres.length, avisos};
+  }
+  // «Tesouraria sem correspondência» mostra só o que é do período: saídas pela Data de Saída dentro do período (sem a
+  // tolerância usada para emparelhar) e recibos só quando há no extracto do período um crédito livre com o mesmo valor,
+  // mesmo que o recibo tenha sido emitido noutro mês. Os restantes continuam disponíveis na associação manual.
+  function tesourariaVisivel(res){
+    if(!res)return [];
+    const {de="",ate=""}=estado.periodoCalc||{}, M=porMov(), P=new Map(estado.pagamentos.map(p=>[p.id,p]));
+    const cent=v=>Math.round(Math.abs(Number(v)||0)*100);
+    const creditos=new Set((res.bancoSemPar||[]).map(id=>M.get(id)).filter(m=>m&&Number(m.valor)>0).map(m=>cent(m.valor)));
+    return (res.tesourariaSemPar||[]).filter(id=>{const p=P.get(id);if(!p)return false;
+      if(p.tipo==="recibo")return creditos.has(cent(p.valor));
+      return !p.data||((!de||p.data>=de)&&(!ate||p.data<=ate));});
   }
   function executar() {
     try { executarCalculo(); } catch (e) {
@@ -536,6 +548,7 @@
     limparRH();
     const conta = contaSeleccionada(), tol = Math.max(0, Math.min(30, Number($("conc-tol").value) || 0));
     const de = $("conc-de").value, ate = $("conc-ate").value, usaTabela = T("tblPagamentos").length > 0;
+    estado.periodoCalc = {de, ate};
     if (de && ate && de > ate) throw new Error("A data inicial não pode ser posterior à final.");
     const movimentosPeriodo = estado.movimentos.filter(m => (!de || m.data >= de) && (!ate || m.data <= ate));
     estado.idsPeriodo = new Set(movimentosPeriodo.map(m => m.id));
@@ -1045,18 +1058,19 @@
     if (!res) { $("conc-resumo").innerHTML = ""; $("conc-res-head").innerHTML = ""; $("conc-res-body").innerHTML = '<tr><td class="empty">Clique em «Conciliar» para comparar o extracto com as saídas da Tesouraria.</td></tr>'; return; }
     const gravados = new Set(estado.gravados), disponiveis = estado.movimentos.filter((m) => (!estado.idsPeriodo || estado.idsPeriodo.has(m.id)) && !gravados.has(m.id));
     const s = C.resumo(disponiveis, estado.pagamentos, res);
+    const tvis = tesourariaVisivel(res), tvisP = porPag(), tvisValor = tvis.reduce((n, id) => n + (tvisP.get(id)?.valor || 0), 0);
     $("conc-resumo").innerHTML = [
       ["Conciliado", s.conciliados + " de " + (s.movimentos - s.encargos) + " movimentos", s.percentagem + "% · " + mt(s.valorConciliado) + " MT" + (s.encargos ? " · sem os encargos bancários" : "")],
       ["Por confirmar", String(s.sugeridos), "sugestões a rever"],
       ["Banco sem correspondência", String(s.bancoSemPar), mt(s.valorBancoSemPar) + " MT"],
       ["Fechos TPA / VD", String(s.fechos), mt(s.valorFechos) + " MT por justificar"],
       ["Encargos bancários", String(s.encargos), mt(s.valorEncargos) + " MT (saldo líquido)"],
-      ["Tesouraria sem correspondência", String(s.tesourariaSemPar), mt(s.valorTesourariaSemPar) + " MT sem movimento"],
+      ["Tesouraria sem correspondência", String(tvis.length), mt(tvisValor) + " MT do período sem movimento"],
     ].map(([t, v, d]) => '<div class="metric"><small>' + esc(t) + "</small><strong>" + esc(v) + "</strong><span>" + esc(d) + "</span></div>").join("") +
       (estado.desactualizado ? '<p class="conc-aviso">Os movimentos ou a conta mudaram. Clique em «Conciliar novamente».</p>' : "");
     document.querySelectorAll("[data-conc-tab]").forEach((b) => {
       b.classList.toggle("active", b.dataset.concTab === estado.tab);
-      const n = {conciliados: s.conciliados, sugeridos: s.sugeridos, banco: s.bancoSemPar, encargos: s.encargos, tesouraria: s.tesourariaSemPar, gravados: estado.gravados.length, fechos: s.fechos, salarios: rhResultado?.grupos.length || 0}[b.dataset.concTab];
+      const n = {conciliados: s.conciliados, sugeridos: s.sugeridos, banco: s.bancoSemPar, encargos: s.encargos, tesouraria: tvis.length, gravados: estado.gravados.length, fechos: s.fechos, salarios: rhResultado?.grupos.length || 0}[b.dataset.concTab];
       b.dataset.n = n;
     });
     const M = porMov(), P = porPag();
@@ -1124,7 +1138,7 @@
         return '<tr data-mov="' + esc(m.id) + '"><td>' + esc(dataPt(m.data)) + '</td><td class="conc-wrap">' + esc(m.descricao) + '</td><td class="num">' + esc(mt(Math.abs(m.valor))) + "</td><td>" + ls.map((l) => esc(l.Documento || l.ID_Documento) + " (" + esc(mt(l.Valor)) + ")").join("<br>") + "</td><td>" + esc([...new Set(ls.map((l) => l.Tipo_Documento))].join(", ")) + "</td><td>" + esc([...new Set(ls.map((l) => l.Metodo))].join(", ")) + '</td><td class="conc-acoes"><button type="button" class="text-btn" data-res="desfazer-base" title="Remove esta conciliação da base mãe">Desfazer</button></td></tr>'; }).join("");
     } else {
       head = '<tr><th>Requisição / recibo</th><th>Fornecedor / cliente</th><th class="num">Valor</th><th>Estado</th><th>Data</th><th>Despacho</th><th>Referência</th><th>Conta</th></tr>';
-      body = res.tesourariaSemPar.map((id) => P.get(id)).filter(Boolean).map((p) => "<tr><td>" + esc(p.requisicao) + '</td><td class="conc-wrap">' + esc(p.fornecedor) + '</td><td class="num">' + esc(mt(p.valor)) + "</td><td>" + esc(p.estado) + "</td><td>" + esc((p.data ? dataPt(p.data) : "sem saída")) + "</td><td>" + esc(p.despacho) + "</td><td>" + esc(p.referencia) + "</td><td>" + esc([p.banco, p.conta].filter(Boolean).join(" · ")) + "</td></tr>").join("");
+      body = tesourariaVisivel(res).map((id) => P.get(id)).filter(Boolean).map((p) => "<tr><td>" + esc(p.requisicao) + '</td><td class="conc-wrap">' + esc(p.fornecedor) + '</td><td class="num">' + esc(mt(p.valor)) + "</td><td>" + esc(p.estado) + "</td><td>" + esc((p.data ? dataPt(p.data) : "sem saída")) + "</td><td>" + esc(p.despacho) + "</td><td>" + esc(p.referencia) + "</td><td>" + esc([p.banco, p.conta].filter(Boolean).join(" · ")) + "</td></tr>").join("");
     }
     $("conc-res-head").innerHTML = head;
     $("conc-res-body").innerHTML = body || '<tr><td colspan="9" class="empty">Nada nesta lista.</td></tr>';
