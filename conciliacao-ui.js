@@ -831,6 +831,8 @@
     const lista=todos.filter(g=>(!emp||g.empresa===emp)&&(!histFiltro.ano||g.periodos.some(p=>p.startsWith(histFiltro.ano))));
     const nomeMes=m=>/^\d{4}-\d{2}$/.test(m)?nomesMesRH[Number(m.slice(5))-1]+" "+m.slice(0,4):m;
     const per=g=>g.periodos.length?g.periodos.map(nomeMes).join(" + "):"—";
+    // Empresa por cima do mês em cada linha (sobretudo com o filtro «Todas»)
+    const cab=g=>'<span class="rh-hist-per">'+(g.empresa?'<span class="rh-hist-emp">'+esc(g.empresa)+'</span>':'')+esc(per(g))+'</span>';
     const movTxt=g=>g.movimentos.map(m=>dataPt(m.data)+" · "+(m.conta?m.conta+" · ":"")+mt(m.valor)).join("; ");
     const dif=g=>g.salarios.length&&Math.round(g.totais.salarios*100)!==Math.round(g.totais.banco*100)?' <span class="rh-dif">≠ banco '+esc(mt(g.totais.banco))+'</span>':"";
     const pagoPor=g=>g.pagadora?' <small>pago pela '+esc(g.pagadora)+'</small>':"";
@@ -838,13 +840,13 @@
       if(g.tipo==="individuais"){
         const tab='<table class="pg-tabela"><thead><tr><th>Código</th><th>Nome</th><th>Data do débito</th><th>Conta</th><th class="num">Valor (MT)</th></tr></thead><tbody>'+g.itens.map(x=>'<tr><td>'+esc(x.codigo)+'</td><td>'+esc(x.nome)+'</td><td>'+esc(dataPt(x.data))+'</td><td>'+esc(x.conta)+'</td><td class="num">'+esc(mt(x.valor))+'</td></tr>').join("")+'</tbody></table>';
         const datas=[...new Set(g.itens.map(x=>x.data).filter(Boolean))].sort(), intervalo=datas.length?dataPt(datas[0])+(datas.length>1?" a "+dataPt(datas[datas.length-1]):""):"";
-        return '<details class="rh-hist-grupo"><summary><span class="rh-hist-per">'+esc(per(g))+'</span><span><strong>Pagamentos individuais</strong>'+pagoPor(g)+'<br><small>'+g.itens.length+' salários · '+g.itens.length+' débito(s) individuais'+(intervalo?' de '+esc(intervalo):'')+(g.gravado?' · gravado em '+esc(dataPt(g.gravado)):"")+'</small></span><span class="num">'+esc(mt(g.totais.salarios))+dif(g)+'</span></summary>'+tab+'</details>';
+        return '<details class="rh-hist-grupo"><summary>'+cab(g)+'<span><strong>Pagamentos individuais</strong>'+pagoPor(g)+'<br><small>'+g.itens.length+' salários · '+g.itens.length+' débito(s) individuais'+(intervalo?' de '+esc(intervalo):'')+(g.gravado?' · gravado em '+esc(dataPt(g.gravado)):"")+'</small></span><span class="num">'+esc(mt(g.totais.salarios))+dif(g)+'</span></summary>'+tab+'</details>';
       }
       if(g.individual){const x=g.salarios[0];
-        return '<div class="rh-hist-ind"><span class="rh-hist-per">'+esc(per(g))+'</span><span>'+(x?esc((x.codigo?x.codigo+" · ":"")+x.nome):esc(g.lancamentos.map(l=>l.documento).join("; ")||"Lançamento de salário"))+pagoPor(g)+'</span><span class="num">'+esc(mt(x?x.valor:g.totais.lancamentos))+'</span><small>'+esc(movTxt(g))+'</small></div>';}
+        return '<div class="rh-hist-ind">'+cab(g)+'<span>'+(x?esc((x.codigo?x.codigo+" · ":"")+x.nome):esc(g.lancamentos.map(l=>l.documento).join("; ")||"Lançamento de salário"))+pagoPor(g)+'</span><span class="num">'+esc(mt(x?x.valor:g.totais.lancamentos))+'</span><small>'+esc(movTxt(g))+'</small></div>';}
       const tabSal='<table class="pg-tabela"><thead><tr><th>Código</th><th>Nome</th><th>Mês</th><th class="num">Valor (MT)</th></tr></thead><tbody>'+g.salarios.map(x=>'<tr><td>'+esc(x.codigo)+'</td><td>'+esc(x.nome)+'</td><td>'+esc(nomeMes(x.periodo))+'</td><td class="num">'+esc(mt(x.valor))+'</td></tr>').join("")+'</tbody></table>';
       const lancs=g.lancamentos.length?'<p class="note">Lançamentos da Tesouraria: '+g.lancamentos.map(l=>esc(l.documento.slice(0,70)+" · "+mt(l.valor))).join("; ")+'</p>':"";
-      return '<details class="rh-hist-grupo"><summary><span class="rh-hist-per">'+esc(per(g))+'</span><span><strong>'+esc(g.metodo||"Grupo salarial")+'</strong>'+pagoPor(g)+'<br><small>'+g.salarios.length+' salários · '+g.movimentos.length+' débito(s): '+esc(movTxt(g))+(g.gravado?' · gravado em '+esc(dataPt(g.gravado)):"")+'</small></span><span class="num">'+esc(mt(g.salarios.length?g.totais.salarios:g.totais.lancamentos))+dif(g)+'</span></summary>'+(g.salarios.length?tabSal:"")+lancs+'</details>';
+      return '<details class="rh-hist-grupo"><summary>'+cab(g)+'<span><strong>'+esc(g.metodo||"Grupo salarial")+'</strong>'+pagoPor(g)+'<br><small>'+g.salarios.length+' salários · '+g.movimentos.length+' débito(s): '+esc(movTxt(g))+(g.gravado?' · gravado em '+esc(dataPt(g.gravado)):"")+'</small></span><span class="num">'+esc(mt(g.salarios.length?g.totais.salarios:g.totais.lancamentos))+dif(g)+'</span></summary>'+(g.salarios.length?tabSal:"")+lancs+'</details>';
     };
     const opt=(v,t,sel)=>'<option value="'+esc(v)+'"'+(v===sel?" selected":"")+'>'+esc(t)+'</option>';
     const total=lista.reduce((n,g)=>n+(g.salarios.length?g.totais.salarios:g.totais.lancamentos),0);
