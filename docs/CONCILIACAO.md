@@ -282,3 +282,11 @@ salário um débito próprio do mesmo valor (transferência ou cheque; os lotes 
 do salário até 75 dias depois do fim desse mês. Preferência ao débito com o nome do colaborador no descritivo, depois o
 mais antigo; os meses mais antigos escolhem primeiro e cada débito serve um só salário. Os débitos com outros do mesmo
 valor na janela ficam assinalados para revisão. Cada par é gravado como um grupo próprio (método «Individual»).
+
+### Estado por empresa e mês; individuais agrupados
+
+- «Estado da conciliação salarial»: grelha empresa × mês comparando os salários finalizados no RH com os já conciliados
+  (Tipo_Documento «salario», por ID_Documento). ✓ conciliado fica bloqueado (opção do mês desactivada e
+  «Sincronizar» recusa); parcial mostra quantos faltam; clicar num mês por conciliar escolhe-o.
+- No histórico, as conciliações individuais do mesmo mês/empresa/pagadora aparecem numa só linha («Pagamentos
+  individuais», intervalo de datas e total); ao abrir, cada salário com a data, a conta e o valor do seu débito.

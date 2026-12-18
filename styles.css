@@ -609,3 +609,19 @@ body.tes-a-carregar{overflow:hidden}
 @media (prefers-reduced-motion:reduce){.tes-carga-spin{animation-duration:2.4s}}
 .tes-carga-erro{margin:6px 0 0;color:#991b1b;font-size:13px;line-height:1.4}
 .tes-carga-accoes{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px}
+/* Estado da conciliação salarial por empresa × mês */
+.rh-estado{margin-top:16px;border-top:1px solid #e5e7eb;padding-top:12px}
+.rh-est-wrap{overflow-x:auto}
+.rh-est-tab{border-collapse:separate;border-spacing:3px;font-size:12px;min-width:640px}
+.rh-est-tab th{font-weight:600;color:#475569;text-align:center;padding:2px 4px}
+.rh-est-tab tbody th{text-align:left;white-space:nowrap;padding-right:10px}
+.rh-est{text-align:center;border-radius:6px;min-width:44px;height:28px;padding:0}
+.rh-est.vazio{color:#cbd5e1}
+.rh-est.ok{background:#dcfce7;color:#166534;font-weight:700}
+.rh-est button{all:unset;display:block;width:100%;height:100%;line-height:28px;cursor:pointer;border-radius:6px;font-weight:600}
+.rh-est.parcial button{background:#fef3c7;color:#92400e}
+.rh-est.falta button{background:#f1f5f9;color:#334155}
+.rh-est button:hover,.rh-est button:focus-visible{outline:2px solid #c8102e;outline-offset:-2px}
+.rh-est-leg{display:inline-block;min-width:18px;text-align:center;border-radius:4px;padding:0 4px;font-weight:700}
+.rh-est-leg.ok{background:#dcfce7;color:#166534}.rh-est-leg.parcial{background:#fef3c7;color:#92400e}.rh-est-leg.falta{background:#f1f5f9;color:#334155}
+.conc-check.rh-feito{opacity:.6}
