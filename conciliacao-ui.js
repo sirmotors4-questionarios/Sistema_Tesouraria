@@ -289,13 +289,30 @@
     el.innerHTML='<p class="note"><strong>'+ano+(fam?' · '+FAM_NOME[fam]:'')+':</strong> '+(fam==="encargos"?tot.toLocaleString("pt-PT")+' encargos bancários, justificados pela natureza (não entram no «por conciliar»).':tot.toLocaleString("pt-PT")+' movimentos, '+feitos.toLocaleString("pt-PT")+' conciliados ('+pct.toLocaleString("pt-PT")+'%), '+(tot-feitos).toLocaleString("pt-PT")+' por conciliar'+(fam?'':' · '+encAno.toLocaleString("pt-PT")+' encargos bancários à parte')+'.')+'</p>'
       +'<div class="rh-est-wrap"><table class="rh-est-tab conc-mapa-tab"><thead><tr><th>Conta</th>'+MESES_CURTOS.map(m=>'<th>'+m+'</th>').join("")+'<th>Por conciliar</th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
       +'<p class="note"><span class="rh-est-leg ok">✓</span> completo · <span class="rh-est-leg parcial">N</span> parcial, faltam N movimentos · <span class="rh-est-leg falta">N</span> nada conciliado (N movimentos) · — sem extracto. Os encargos bancários ficam à parte, justificados pela natureza. Use «Natureza» para ver só despesas, recebimentos, salários, fechos TPA/VD ou encargos; passe o rato para o detalhe e clique para conciliar essa conta e mês.</p>';
-    el.querySelectorAll("[data-mapa]").forEach(b=>b.addEventListener("click",()=>{
-      const [conta,per]=b.dataset.mapa.split("|"),[a,m]=per.split("-").map(Number),fim=new Date(Date.UTC(a,m,0)).toISOString().slice(0,10);
-      const sel=$("conc-conta"); if([...sel.options].some(o=>o.value===conta)){sel.value=conta;sel.dispatchEvent(new Event("change"));}
-      if(!periodoConc.intervalo)modoIntervalo(true);
-      for(const [id,v] of [["conc-de",per+"-01"],["conc-ate",fim]]){const i=$(id);i.value=v;i.dispatchEvent(new Event("input"));i.dispatchEvent(new Event("change"));}
-      $("conc-conta").closest(".panel")?.scrollIntoView({block:"start",behavior:"smooth"});
-    }));
+    el.querySelectorAll("[data-mapa]").forEach(b=>b.addEventListener("click",()=>abrirMesMapa(b.dataset.mapa)));
+  }
+  // Clique no mapa: escolhe a conta e o mês, carrega da base mãe os movimentos por conciliar, concilia logo e abre o
+  // separador da natureza escolhida (por omissão «Banco sem correspondência»), para trabalhar só no que falta.
+  function abrirMesMapa(chave){
+    const [conta,per]=chave.split("|"),[a,m]=per.split("-").map(Number),fim=new Date(Date.UTC(a,m,0)).toISOString().slice(0,10);
+    const nomeMes=MESES_CURTOS[m-1]+" "+a, sel=$("conc-conta");
+    if([...sel.options].some(o=>o.value===conta)){sel.value=conta;sel.dispatchEvent(new Event("change"));}
+    if(!periodoConc.intervalo)modoIntervalo(true);
+    $("conc-da-base").click(); // movimentos por conciliar desta conta (síncrono)
+    $("conc-de").value=per+"-01"; $("conc-ate").value=fim;
+    if(!estado.movimentos.length){$("conc-conta").closest(".panel")?.scrollIntoView({block:"start",behavior:"smooth"});return;}
+    const b=$("conc-executar"); b.disabled=true; b.textContent="A conciliar…";
+    $("conc-fonte-pag").textContent="A conciliar "+nomeMes+"…";
+    setTimeout(()=>{
+      try{executar();}finally{b.disabled=false;}
+      if(!estado.resultado)return;
+      const fam=$("conc-estado-nat")?.value||"";
+      const tab=fam==="salarios"?"salarios":fam==="fechos"?"fechos":fam==="encargos"?"encargos":"banco";
+      const bt=document.querySelector('[data-conc-tab="'+tab+'"]'); if(bt)bt.click(); else {estado.tab=tab;desenharResultado();}
+      const n=(estado.resultado.bancoSemPar||[]).length;
+      $("conc-fonte-pag").textContent=nomeMes+": conciliação calculada. "+n+" movimento(s) do banco sem correspondência neste mês. Reveja as sugestões e grave.";
+      $("conc-passo3").scrollIntoView({block:"start",behavior:"smooth"});
+    },25);
   }
   $("conc-estado-ano")?.addEventListener("change",e=>{mapaAno=Number(e.target.value);desenharMapa();});
   $("conc-estado-nat")?.addEventListener("change",()=>desenharMapa());
