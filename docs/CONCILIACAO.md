@@ -290,3 +290,11 @@ valor na janela ficam assinalados para revisão. Cada par é gravado como um gru
   «Sincronizar» recusa); parcial mostra quantos faltam; clicar num mês por conciliar escolhe-o.
 - No histórico, as conciliações individuais do mesmo mês/empresa/pagadora aparecem numa só linha («Pagamentos
   individuais», intervalo de datas e total); ao abrir, cada salário com a data, a conta e o valor do seu débito.
+
+## Mapa da conciliação (conta × mês)
+
+No topo da Conciliação Bancária, uma grelha por conta e mês (com escolha do ano) compara os movimentos gravados em
+tbl_MovimentosBancarios com os já conciliados em tbl_ConciliacaoBancaria (por ID_Movimento): ✓ completo, parcial
+(faltam N) ou nada conciliado (N movimentos), e a coluna «Por conciliar» por conta. Ao passar o rato, a natureza do que
+está conciliado (despesas, pagamentos, recibos, salários, encargos…) e os débitos/créditos em falta; clicar escolhe a
+conta e o mês para conciliar. Só leitura.

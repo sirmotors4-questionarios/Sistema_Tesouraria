@@ -1019,9 +1019,41 @@
     return new Intl.NumberFormat("pt-PT", {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(Number(n) || 0);
   }
 
+
+  // Mapa da conciliação: por conta e mês, quantos movimentos do extracto (tbl_MovimentosBancarios) estão conciliados
+  // (ID_Movimento em tbl_ConciliacaoBancaria) e de que natureza (Tipo_Documento: despesa, pagamento, recibo, salário…).
+  function mapaConciliacao(movimentos, conciliacoes) {
+    const dataIso = (v) => {
+      if (v instanceof Date) return v.toISOString().slice(0, 10);
+      if (typeof v === "number" && v > 20000) return new Date(Date.UTC(1899, 11, 30) + Math.round(v * 86400000)).toISOString().slice(0, 10);
+      const t = String(v ?? "").trim(), m = t.match(/^(\d{4})-(\d{2})-(\d{2})/) || t.match(/^(\d{2})[/.-](\d{2})[/.-](\d{4})/);
+      return !m ? "" : m[1].length === 4 ? m[1] + "-" + m[2] + "-" + m[3] : m[3] + "-" + m[2] + "-" + m[1];
+    };
+    const natureza = new Map();
+    for (const c of conciliacoes || []) {
+      const id = String(c.ID_Movimento ?? "").trim(); if (!id) continue;
+      const tipo = String(c.Tipo_Documento ?? "").trim().toLowerCase() || "outro";
+      if (!natureza.has(id)) natureza.set(id, new Set());
+      natureza.get(id).add(tipo);
+    }
+    const out = new Map();
+    for (const m of movimentos || []) {
+      const id = String(m.ID_Movimento ?? "").trim(), d = dataIso(m.Data_Movimento ?? m.Data), conta = String(m.ID_Conta ?? "").trim();
+      if (!id || !d) continue;
+      const k = conta + "|" + d.slice(0, 7);
+      let x = out.get(k);
+      if (!x) out.set(k, x = {conta, periodo: d.slice(0, 7), total: 0, conciliados: 0, debitos: 0, creditos: 0, porConciliarDebitos: 0, porConciliarCreditos: 0, porTipo: {}});
+      const v = Number(m.Valor) || 0, conc = natureza.has(id);
+      x.total++; if (v < 0) x.debitos++; else x.creditos++;
+      if (conc) { x.conciliados++; for (const t of natureza.get(id)) x.porTipo[t] = (x.porTipo[t] || 0) + 1; }
+      else if (v < 0) x.porConciliarDebitos++; else x.porConciliarCreditos++;
+    }
+    for (const x of out.values()) x.estado = x.conciliados >= x.total ? "completo" : x.conciliados > 0 ? "parcial" : "por conciliar";
+    return out;
+  }
   return Object.freeze({eSalario, numero, data, campoDoCabecalho, detectarCabecalho, matrizParaMovimentos, linhasPdfParaMatriz,
     textoParaMovimentos, validar, pontuar, conciliar, pagamentosParaConciliar, resumo, relatorio, csv, formatar, CAMPOS,
     idsMovimentos, nomePadronizado, contaDoFicheiro, mesmaConta, movimentosParaBase, movimentosDaBase, pagamentosDaTabela,
     codigoRecibo, reciboDasColunas, chaveRecibo, familiaRecibo, reciboNoTexto, numeroDaConta, contasComMesmoNumero,
-    encargoBancario, agruparEncargos, fechoTPA, terminalFecho, candidatosFechos, separarPendentes});
+    encargoBancario, agruparEncargos, fechoTPA, terminalFecho, candidatosFechos, separarPendentes, mapaConciliacao});
 });
