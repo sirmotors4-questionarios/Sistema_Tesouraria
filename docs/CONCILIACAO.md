@@ -310,3 +310,20 @@ Mostra as saídas cuja Data de Saída está dentro do período escolhido (a tole
 emparelhar) e os recibos apenas quando há no extracto do período um crédito livre com o mesmo valor, mesmo que o recibo
 tenha sido emitido noutro mês (os recibos são procurados até 60 dias antes/depois). Os restantes documentos continuam
 disponíveis na associação manual. Os contadores do resumo e do separador seguem a mesma regra.
+
+## Controlo: utilizador, fecho do mês e reconciliação de saldos
+
+- **Utilizador**: o site pede o nome ou e-mail na primeira gravação (guardado no navegador, chip «Utilizador» no topo
+  da Conciliação) e envia-o em todas as gravações (`utilizador`). Fica em tbl_ConciliacaoBancaria.Utilizador e no
+  registo tbl_log. «Já conciliados na base» mostra quem e quando.
+- **Desfazer** pede motivo; o Office Script regista em tbl_log (Tabela tbl_ConciliacaoBancaria, Operação «Desfazer
+  conciliação», Chave = ID_Movimento, Valor Anterior = documentos que estavam ligados).
+- **Fecho do mês** (`banco.fechar_periodo`, accao fechar | reabrir): só fecha uma conta×mês com todos os movimentos
+  conciliados (os encargos bancários enviados em `justificados`); reabrir exige motivo. Fica em tbl_log (Tabela
+  Fecho_Conciliacao, Chave «ID_Conta|AAAA-MM», Valor Novo Fechado/Reaberto). Com o mês fechado, banco.conciliar,
+  banco.conciliar_salarios(_individuais) e banco.desfazer recusam (PERIODO_FECHADO). No mapa aparece 🔒.
+- **Reconciliação de saldos** (painel do mês, ao clicar no mapa): saldo do extracto no fim do mês − saídas
+  registadas não debitadas + débitos e encargos do banco sem registo − créditos sem registo = saldo reconciliado,
+  comparado com o último Remanescente do tbl_SaldosMapa; diferença por explicar. «Imprimir / PDF» com espaço para
+  assinaturas.
+- base.consultar devolve também tbl_log, filtrado às entradas Fecho_Conciliacao e tbl_ConciliacaoBancaria.

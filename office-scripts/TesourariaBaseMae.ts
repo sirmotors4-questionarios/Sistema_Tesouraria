@@ -117,7 +117,7 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const digitos = (v: unknown) => texto(v).replace(/\D/g, "").replace(/^0+/, "");
 const cent = (v: unknown) => Math.round(Number(v) * 100);
 const LIMITE = 1500, LIMITE_MOV = 2500, RESERVA_MS = 150000;
-const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico", "base.registar_saida", "base.regularizar"];
+const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico", "base.registar_saida", "base.regularizar", "banco.fechar_periodo"];
 
 function texto(v: unknown): string { return v === null || v === undefined ? "" : String(v).trim(); }
 // "aaaa-mm-dd" (ou data-hora ISO) → número de série do Excel; outros valores ficam como vêm.
@@ -163,6 +163,16 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
   } catch { return fim("PEDIDO_INVALIDO", "O pedido não é JSON válido (recebido: «" + texto(pedido).slice(0, 60) + "»)." + DICA); }
   r.operacao = texto(p.operacao);
   if (!r.operacao) return fim("PEDIDO_SEM_OPERACAO", "O pedido chegou sem «operacao» (recebido: «" + texto(pedido).slice(0, 80) + "»)." + DICA);
+  // Período fechado: nenhuma conciliação nem anulação mexe em movimentos de uma conta/mês fechados (banco.fechar_periodo)
+  if (["banco.conciliar", "banco.conciliar_salarios", "banco.conciliar_salarios_individuais", "banco.desfazer"].indexOf(r.operacao) >= 0) {
+    const ids: string[] = [];
+    ((p.ligacoes ?? []) as Registo[]).forEach((l) => ids.push(texto(l.ID_Movimento)));
+    ((p.movimentos ?? []) as unknown[]).forEach((m) => ids.push(texto(m)));
+    ((p.grupos ?? []) as Registo[]).forEach((g) => ((g.movimentos ?? []) as unknown[]).forEach((m) => ids.push(texto(m))));
+    const bloq = movimentosEmPeriodoFechado(workbook, ids);
+    if (bloq.length) return fim("PERIODO_FECHADO", "O período " + bloq.join(", ") + " está fechado. Reabra-o (com motivo) antes de conciliar ou desfazer.");
+  }
+
   // Várias conciliações salariais individuais num só pedido (cada uma é um banco.conciliar_salarios completo, com as
   // mesmas validações e a sua própria reserva do livro). Pára no primeiro erro; repetir é seguro (idempotente por grupo).
   if (r.operacao === "banco.conciliar_salarios_individuais") {
@@ -248,7 +258,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     // Tabelas do livro que o script só lê (nunca cria nem altera), para a conciliação: pagamentos com o nº do cheque,
     // contas com o nº ligado à designação, recebimentos da Tesouraria (Tipo Doc Recibo · Ano Recibo · Nr Recibo) e
     // configurações (cores das empresas nos despachos).
-    const EXTERNAS = ["tblPagamentos", "tblContas", "tbl_recebimentos", "tblConfiguracoes"];
+    const EXTERNAS = ["tblPagamentos", "tblContas", "tbl_recebimentos", "tblConfiguracoes", "tbl_log"];
     const pedidas = Array.isArray(p.tabelas) && (p.tabelas as unknown[]).length ? (p.tabelas as unknown[]).map((x) => texto(x)) : Object.keys(TABELAS).concat(EXTERNAS);
     const tabelas: TabelaLida[] = [];
     for (const nome of pedidas) {
@@ -258,7 +268,9 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
       if (!t) { if (!externa) tabelas.push({ tabela: nome, colunas: TABELAS[nome].colunas.slice(), linhas: [] }); continue; }
       const tudo = t.getRange().getValues() as Valor[][]; // cabeçalho + corpo numa só leitura
       const colunas = tudo[0].map((v) => String(v));
-      const linhas = tudo.slice(1).filter((l) => l.some((v) => texto(v) !== ""));
+      let linhas = tudo.slice(1).filter((l) => l.some((v) => texto(v) !== ""));
+      // Do registo (tbl_log) só interessam ao site os fechos e as anulações de conciliações
+      if (nome === "tbl_log") { const j = colunas.indexOf("Tabela"); linhas = j < 0 ? [] : linhas.filter((l) => LOG_TABELAS.indexOf(texto(l[j])) >= 0); }
       tabelas.push({ tabela: nome, colunas, linhas });
       r.novos += linhas.length;
     }
@@ -526,6 +538,33 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     return fim("OK", novos.length + " ligação(ões) gravada(s)" + (r.duplicados ? ", " + r.duplicados + " já existiam" : "") + ".");
   }
 
+  if (r.operacao === "banco.fechar_periodo") {
+    const conta = texto(p.id_conta), periodo = texto(p.periodo), accao = texto(p.accao), motivo = texto(p.motivo), chave = conta + "|" + periodo;
+    if (!conta || !/^\d{4}-\d{2}$/.test(periodo) || ["fechar", "reabrir"].indexOf(accao) < 0) return fim("PEDIDO_INVALIDO", "Indique id_conta, periodo (AAAA-MM) e accao (fechar | reabrir).");
+    if (!workbook.getTable("tbl_log")) return fim("ESTRUTURA", "Falta a tabela tbl_log (folha Log) onde ficam registados os fechos.");
+    const fechado = estadosFecho(workbook).get(chave) === "Fechado";
+    if (accao === "reabrir") {
+      if (!fechado) return fim("VALIDACAO", "O período " + periodo + " desta conta não está fechado.");
+      if (motivo.length < 5) return fim("VALIDACAO", "Indique o motivo da reabertura.");
+    } else {
+      if (fechado) { r.sucesso = true; return fim("OK", "O período já estava fechado."); }
+      // Todos os movimentos da conta no mês têm de estar conciliados ou justificados (encargos bancários)
+      const tm = abrir(workbook, "tbl_MovimentosBancarios", false);
+      if (typeof tm === "string") return fim("ESTRUTURA", tm);
+      const tc = abrir(workbook, "tbl_ConciliacaoBancaria", false);
+      if (typeof tc === "string") return fim("ESTRUTURA", tc);
+      const conc = new Set(tc ? coluna(tc, "ID_Movimento") : []), just = new Set(((p.justificados ?? []) as unknown[]).map((x) => texto(x)));
+      const ids = tm ? coluna(tm, "ID_Movimento") : [], cts = tm ? coluna(tm, "ID_Conta") : [], dts = tm ? datasIso(tm, "Data_Movimento") : [];
+      let total = 0; const faltam: string[] = [];
+      ids.forEach((id, i) => { if (cts[i] !== conta || dts[i].slice(0, 7) !== periodo) return; total++; if (!conc.has(id) && !just.has(id)) faltam.push(id); });
+      if (!total) return fim("VALIDACAO", "Não há movimentos desta conta em " + periodo + ": não há nada para fechar.");
+      if (faltam.length) return fim("VALIDACAO", faltam.length + " de " + total + " movimento(s) ainda por conciliar em " + periodo + ". Só se fecha um mês completo.");
+    }
+    registarLog(workbook, [{ tabela: "Fecho_Conciliacao", chave, campo: "Estado", anterior: fechado ? "Fechado" : "Aberto", novo: accao === "fechar" ? "Fechado" : "Reaberto",
+      operacao: accao === "fechar" ? "Fecho da conciliação" : "Reabertura da conciliação", motivo, resultado: texto(p.resumo).slice(0, 250), utilizador: texto(p.utilizador) }]);
+    r.sucesso = true; r.estado = accao === "fechar" ? "Fechado" : "Reaberto";
+    return fim("OK", periodo + (accao === "fechar" ? " fechado." : " reaberto."));
+  }
   if (r.operacao === "banco.desfazer") {
     const movs = (p.movimentos ?? []) as unknown[];
     if (!Array.isArray(movs) || !movs.length || movs.length > LIMITE) return fim("PEDIDO_INVALIDO", "movimentos deve ser uma lista de ID_Movimento (1 a " + LIMITE + ").");
@@ -540,6 +579,11 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
       const vds = new Set(docs.filter((d,i) => tipos[i] === "vd" && alvo.has(mov[i])));
       mov.forEach((m,i) => { if (tipos[i] === "vd" && vds.has(docs[i])) alvo.add(m); });
       const ind = mov.map((k, i) => (alvo.has(k) ? i : -1)).filter((i) => i >= 0);
+      // Registo de auditoria: quem desfez, porquê e o que estava ligado a cada movimento
+      const porMov = new Map<string, string[]>();
+      ind.forEach((i) => { const l = porMov.get(mov[i]) || []; l.push(tipos[i] + ":" + docs[i]); porMov.set(mov[i], l); });
+      registarLog(workbook, Array.from(porMov.keys()).map((m) => ({ tabela: "tbl_ConciliacaoBancaria", chave: m, campo: "Conciliação", anterior: (porMov.get(m) as string[]).join("; ").slice(0, 250), novo: "",
+        operacao: "Desfazer conciliação", motivo: texto(p.motivo), resultado: (porMov.get(m) as string[]).length + " ligação(ões) removida(s)", utilizador: texto(p.utilizador) })));
       apagar(tc, ind); r.ligacoes = ind.length;
     }
     const tr = abrir(workbook, "tbl_RecebimentosBanco", false);
@@ -607,6 +651,56 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
 
 // ---------- Reserva do livro (exclusão mútua entre execuções simultâneas) ----------
 // Uma leitura e uma escrita. Devolve o intervalo da reserva (para libertar no fim) ou a mensagem «em uso».
+// ---------- Registo de auditoria (tbl_log, folha Log) e fecho de períodos da conciliação ----------
+const LOG_TABELAS = ["Fecho_Conciliacao", "tbl_ConciliacaoBancaria"];
+interface EntradaLog { tabela: string; chave: string; campo: string; anterior: string; novo: string; operacao: string; motivo: string; resultado: string; utilizador: string }
+// Acrescenta linhas ao tbl_log existente (nunca o cria: é a tabela de registo do livro). Devolve false se não existir.
+function registarLog(workbook: ExcelScript.Workbook, entradas: EntradaLog[]): boolean {
+  if (!entradas.length) return true;
+  const tab = abrir(workbook, "tbl_log", false);
+  if (!tab || typeof tab === "string") return false;
+  const nrs = coluna(tab, "Nr").map((v) => Number(v) || 0);
+  let nr = nrs.length ? Math.max(...nrs) : 0;
+  const local = new Date(Date.now() + 2 * 3600000), dois = (n: number) => (n < 10 ? "0" : "") + n; // hora de Maputo (UTC+2)
+  const hoje = local.toISOString().slice(0, 10), hora = dois(local.getUTCHours()) + ":" + dois(local.getUTCMinutes()) + ":" + dois(local.getUTCSeconds());
+  const id = () => "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const v = Math.floor(Math.random() * 16); return (c === "x" ? v : (v & 3) | 8).toString(16); });
+  const regs: Registo[] = entradas.map((e) => ({ Nr: ++nr, Data: hoje, Hora: hora, Utilizador: e.utilizador || "site Tesouraria", Tabela: e.tabela, Chave: e.chave, Campo: e.campo,
+    "Valor Anterior": e.anterior, "Valor Novo": e.novo, "Operação": e.operacao, ID_Historico: id(), Motivo: e.motivo, Resultado: e.resultado }));
+  // Formatos próprios do registo (Nr numérico, Data, Hora, resto texto), sem as regras das tabelas da base mãe
+  const fmt = (c: string) => (c === "Nr" ? "General" : c === "Data" ? "dd/mm/yyyy" : c === "Hora" ? "hh:mm:ss" : "@");
+  const val = (c: string, v: unknown): Valor => (c === "Nr" ? Number(v) : c === "Data" ? serie(v, false) : c === "Hora" ? Number(texto(v).split(":").reduce((n, x, i) => n + Number(x) / [24, 1440, 86400][i], 0).toFixed(8)) : texto(v));
+  const rg = tab.folha.getRangeByIndexes(tab.l0 + tab.n, tab.c0, regs.length, tab.cab.length);
+  rg.setNumberFormats(regs.map(() => tab.cab.map(fmt)));
+  rg.setValues(regs.map((o) => tab.cab.map((c) => val(c, o[c]))));
+  const total = tab.n + regs.length;
+  if (total > Math.max(tab.n, 1)) tab.t.resize(tab.folha.getRangeByIndexes(tab.l0 - 1, tab.c0, total + 1, tab.cab.length));
+  tab.n = total;
+  return true;
+}
+// Estado de cada «ID_Conta|AAAA-MM» pela última entrada «Fecho_Conciliacao» do registo (Fechado / Reaberto).
+function estadosFecho(workbook: ExcelScript.Workbook): Map<string, string> {
+  const out = new Map<string, string>(), tab = abrir(workbook, "tbl_log", false);
+  if (!tab || typeof tab === "string") return out;
+  const tabs = coluna(tab, "Tabela"), chaves = coluna(tab, "Chave"), novos = coluna(tab, "Valor Novo");
+  tabs.forEach((t, i) => { if (t === "Fecho_Conciliacao") out.set(chaves[i], novos[i]); });
+  return out;
+}
+function datasIso(tab: Tab, nome: string): string[] {
+  const j = tab.cab.indexOf(nome);
+  if (j < 0 || !tab.n) return [];
+  return tab.folha.getRangeByIndexes(tab.l0, tab.c0 + j, tab.n, 1).getValues().map((v) => isoData(v[0]));
+}
+// Períodos fechados («conta AAAA-MM») tocados por estes movimentos.
+function movimentosEmPeriodoFechado(workbook: ExcelScript.Workbook, ids: string[]): string[] {
+  const alvo = new Set(ids.filter((x) => x)), fechados = new Set<string>();
+  estadosFecho(workbook).forEach((v, k) => { if (v === "Fechado") fechados.add(k); });
+  if (!alvo.size || !fechados.size) return [];
+  const tm = abrir(workbook, "tbl_MovimentosBancarios", false);
+  if (!tm || typeof tm === "string") return [];
+  const mid = coluna(tm, "ID_Movimento"), cts = coluna(tm, "ID_Conta"), dts = datasIso(tm, "Data_Movimento"), out = new Set<string>();
+  mid.forEach((m, i) => { const k = cts[i] + "|" + dts[i].slice(0, 7); if (alvo.has(m) && fechados.has(k)) out.add(dts[i].slice(0, 7)); });
+  return Array.from(out);
+}
 function reservar(workbook: ExcelScript.Workbook, idPedido: string, operacao: string): ExcelScript.Range | string {
   let f = workbook.getWorksheet("BM_Controlo");
   if (!f) { f = workbook.addWorksheet("BM_Controlo"); f.getRange("A1:C1").setValues([["Reservado_Por", "Desde_ms", "Operacao"]]); }

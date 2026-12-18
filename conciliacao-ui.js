@@ -12,6 +12,7 @@
   if (!C || !IMP || !$("conciliacao")) return;
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
   const mt = (n) => (n === "" || n == null || !Number.isFinite(Number(n)) ? "" : C.formatar(n));
+  const isoQualquer = (v) => v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === "number" && v > 20000 ? new Date(Date.UTC(1899, 11, 30) + Math.round(v * 86400000)).toISOString().slice(0, 10) : (String(v ?? "").match(/^\d{4}-\d{2}-\d{2}/) || [""])[0] || (String(v ?? "").match(/^(\d{2})\/(\d{2})\/(\d{4})/) || []).slice(1).reverse().join("-");
   const dataPt = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso || "") ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "—");
   const ctx = () => window.TES_CONTEXTO || {ligado: () => false, contas: () => [], registos: () => []};
   const MAPAS_KEY = "sir.tesouraria.conciliacao.mapas.v1", ENVIAR_KEY = "sir.tesouraria.bancos.enviarFicheiro.v1";
@@ -19,7 +20,7 @@
   const LOTE_MOV = 2000, LOTE_LIG = 1000, MAX_ENVIO = 10 * 1024 * 1024;
 
   // ---------- Base mãe (tabelas devolvidas pela consulta + o que foi gravado nesta sessão) ----------
-  const sessao = {extratos: [], movimentos: [], conciliacoes: [], desfeitos: new Set()};
+  const sessao = {extratos: [], movimentos: [], conciliacoes: [], desfeitos: new Set(), fechos: []};
   const T = (n) => (ctx().tabela ? ctx().tabela(n) : []);
   const extratosBase = () => [...T("tbl_Extratos"), ...sessao.extratos];
   const movimentosBase = () => [...T("tbl_MovimentosBancarios"), ...sessao.movimentos];
@@ -257,6 +258,100 @@
   $("conc-ano").addEventListener("change",()=>aplicarAnoConciliacao());
   $("conc-intervalo").addEventListener("click",()=>modoIntervalo(!periodoConc.intervalo));
   anosConciliacao([]); aplicarAnoConciliacao(false);
+  // ---------- Fecho do mês por conta e reconciliação de saldos ----------
+  // Fechos: últimas entradas «Fecho_Conciliacao» do registo tbl_log (Fechado / Reaberto), mais as desta sessão.
+  function fechosBase(){
+    const m=new Map();
+    for(const l of [...T("tbl_log"),...sessao.fechos]) if(String(l.Tabela)==="Fecho_Conciliacao") m.set(String(l.Chave),{estado:String(l["Valor Novo"]||""),por:String(l.Utilizador||""),data:isoQualquer(l.Data),motivo:String(l.Motivo||""),resultado:String(l.Resultado||"")});
+    return m;
+  }
+  function periodosFechadosNaConciliacao(){
+    const f=fechosBase(), out=new Set(), sel=contaSeleccionada().id||"";
+    if(![...f.values()].some(x=>x.estado==="Fechado"))return [];
+    for(const m of estado.movimentos){ if(estado.idsPeriodo&&!estado.idsPeriodo.has(m.id))continue; const c=m.idContaCad||m.idConta||sel, per=String(m.data||"").slice(0,7); if(f.get(c+"|"+per)?.estado==="Fechado")out.add(per); }
+    return [...out];
+  }
+  let mesAberto=null;
+  function reconciliacaoMes(conta,per){
+    const [a,m]=per.split("-").map(Number), fim=new Date(Date.UTC(a,m,0)).toISOString().slice(0,10), ini=per+"-01";
+    const num=v=>{const n=typeof v==="number"?v:Number(String(v??"").replace(/\s/g,"").replace(",","."));return Number.isFinite(n)?n:null;};
+    const todos=movimentosBase().map((l,i)=>({i,id:String(l.ID_Movimento??""),conta:String(l.ID_Conta??""),data:isoQualquer(l.Data_Movimento),valor:num(l.Valor)||0,saldo:l.Saldo===""||l.Saldo==null?null:num(l.Saldo),descricao:String(l.Descricao??"")})).filter(x=>x.conta===conta&&x.data);
+    const conc=new Set(conciliacoesBase().map(l=>String(l.ID_Movimento)));
+    const enc=x=>x.valor<0&&!!C.encargoBancario({descricao:x.descricao,valor:x.valor});
+    const ate=todos.filter(x=>x.data<=fim);
+    let sb=null; for(const x of ate) if(x.saldo!=null&&(!sb||x.data>sb.data||(x.data===sb.data&&x.i>sb.i))) sb=x;
+    const pend=ate.filter(x=>!conc.has(x.id));
+    const debitos=pend.filter(x=>x.valor<0&&!enc(x)), encargos=pend.filter(enc), creditos=pend.filter(x=>x.valor>0);
+    const doMes=todos.filter(x=>x.data>=ini&&x.data<=fim), faltamMes=doMes.filter(x=>!conc.has(x.id)&&!enc(x)), encMes=doMes.filter(x=>!conc.has(x.id)&&enc(x));
+    const k=contasActivas().find(c=>String(c.ID_Conta)===conta)||ctx().contas().find(c=>String(c.ID_Conta)===conta);
+    let transito=[];
+    if(k&&todos.length){ const gravadas=conciliacoesBase(), docConc=new Set(gravadas.map(l=>String(l.Tipo_Documento)+"|"+String(l.ID_Documento))), inicio=todos.reduce((x,y)=>y.data<x?y.data:x,todos[0].data);
+      try{transito=documentosDaConta(contaDoCadastro(k),{de:inicio,ate:fim,tol:0,gravadas,docConc}).despesasLivres.filter(p=>p.data&&p.data>=inicio&&p.data<=fim);}catch(e){console.warn("Reconciliação: saídas em trânsito",e);} }
+    const sm=T("tbl_SaldosMapa").map(l=>({data:isoQualquer(l.Data),conta:String(l.ID_Conta??""),rem:num(l.Remanescente),linha:Number(l.Linha)||0})).filter(l=>l.conta===conta&&l.data&&l.data<=fim&&l.rem!=null).sort((x,y)=>x.data.localeCompare(y.data)||x.linha-y.linha).pop()||null;
+    const soma=xs=>Math.round(xs.reduce((n,x)=>n+Math.abs(Number(x.valor)||0),0)*100)/100;
+    const r={conta,per,fim,nome:k?contaTexto(k):conta,saldoBanco:sb?sb.saldo:null,dataSaldoBanco:sb?sb.data:"",transito,debitos,encargos,creditos,
+      tTransito:soma(transito),tDebitos:soma(debitos),tEncargos:soma(encargos),tCreditos:soma(creditos),mapa:sm,doMes:doMes.length,faltamMes,encMes};
+    r.ajustado=r.saldoBanco==null?null:Math.round((r.saldoBanco-r.tTransito+r.tDebitos+r.tEncargos-r.tCreditos)*100)/100;
+    r.diferenca=r.ajustado==null||!sm?null:Math.round((r.ajustado-sm.rem)*100)/100;
+    return r;
+  }
+  function desenharMes(){
+    const el=$("conc-mes-painel"); if(!el)return;
+    if(!mesAberto){el.hidden=true;return;}
+    const {conta,per}=mesAberto, r=reconciliacaoMes(conta,per), fx=fechosBase().get(conta+"|"+per), fechado=fx?.estado==="Fechado";
+    const [a,m]=per.split("-").map(Number), nomeMes=nomesMesRH[m-1]+" "+a;
+    const completo=r.doMes>0&&!r.faltamMes.length, pode=escrita();
+    const estadoTxt=fechado?'<span class="conc-mes-estado fechado">🔒 Fechado por '+esc(fx.por||"—")+(fx.data?" em "+esc(dataPt(fx.data)):"")+'</span>'
+      :completo?'<span class="conc-mes-estado ok">✓ Completo — pode ser fechado</span>':'<span class="conc-mes-estado falta">'+r.faltamMes.length+' de '+r.doMes+' movimento(s) por conciliar</span>';
+    const lin=(t,v,cls="")=>'<tr class="'+cls+'"><td>'+t+'</td><td class="num">'+(v==null?"—":esc(mt(v)))+'</td></tr>';
+    const lista=(t,xs,fmt)=>xs.length?'<details><summary>'+esc(t)+' ('+xs.length+')</summary><table class="pg-tabela"><tbody>'+xs.slice(0,200).map(fmt).join("")+'</tbody></table>'+(xs.length>200?'<p class="note">… e mais '+(xs.length-200)+'.</p>':'')+'</details>':'';
+    const movL=x=>'<tr><td>'+esc(dataPt(x.data))+'</td><td>'+esc(x.descricao.slice(0,70))+'</td><td class="num">'+esc(mt(Math.abs(x.valor)))+'</td></tr>';
+    const pagL=p=>'<tr><td>'+esc(dataPt(p.data))+'</td><td>'+esc((p.requisicao?p.requisicao+" · ":"")+(p.fornecedor||p.descricao||"").slice(0,60))+'</td><td class="num">'+esc(mt(p.valor))+'</td></tr>';
+    const extrato=r.saldoBanco==null?'<p class="note rh-dif">O extracto não tem saldo até '+esc(dataPt(r.fim))+' para esta conta: a reconciliação de saldos precisa do saldo do banco.</p>':'';
+    el.innerHTML='<div class="panel-head"><h3>'+esc(nomeMes)+' · <span class="conc-mes-conta">'+esc(r.nome)+'</span></h3><div class="conc-linha">'+estadoTxt
+      +(fechado?'<button type="button" class="btn" id="conc-mes-reabrir" '+(pode?"":"disabled")+'>Reabrir mês</button>':'<button type="button" class="btn btn-primary" id="conc-mes-fechar" '+(completo&&pode?"":"disabled")+' title="'+(completo?"Aprovar e bloquear este mês":"Só se fecha um mês com todos os movimentos conciliados (os encargos bancários ficam justificados)")+'">Fechar mês</button>')
+      +'<button type="button" class="btn" id="conc-mes-imprimir">Imprimir / PDF</button><button type="button" class="text-btn" id="conc-mes-fechar-painel" aria-label="Fechar painel">✕</button></div></div>'
+      +(fx&&!fechado&&fx.estado==="Reaberto"?'<p class="note">Reaberto por '+esc(fx.por||"—")+(fx.data?" em "+esc(dataPt(fx.data)):"")+': '+esc(fx.motivo)+'</p>':'')
+      +'<div id="conc-mes-relatorio"><h4>Reconciliação de saldos em '+esc(dataPt(r.fim))+'</h4>'+extrato
+      +'<table class="conc-reconc"><tbody>'
+      +lin("Saldo do extracto bancário"+(r.dataSaldoBanco?" ("+esc(dataPt(r.dataSaldoBanco))+")":""),r.saldoBanco,"forte")
+      +lin("(−) Saídas registadas na Tesouraria ainda não debitadas no banco ("+r.transito.length+")",r.tTransito)
+      +lin("(+) Débitos do banco sem registo na Tesouraria ("+r.debitos.length+")",r.tDebitos)
+      +lin("(+) Encargos bancários ainda não registados ("+r.encargos.length+")",r.tEncargos)
+      +lin("(−) Créditos do banco sem registo na Tesouraria ("+r.creditos.length+")",r.tCreditos)
+      +lin("= Saldo reconciliado",r.ajustado,"forte")
+      +lin("Saldo no mapa de tesouraria"+(r.mapa?" ("+esc(dataPt(r.mapa.data))+")":" (sem registo)"),r.mapa?r.mapa.rem:null)
+      +lin("Diferença por explicar",r.diferenca,"forte"+(r.diferenca&&Math.abs(r.diferenca)>=0.01?" dif":""))
+      +'</tbody></table>'
+      +lista("Saídas em trânsito (registadas, não debitadas)",r.transito,pagL)+lista("Débitos do banco sem registo",r.debitos,movL)+lista("Encargos bancários",r.encargos,movL)+lista("Créditos do banco sem registo",r.creditos,movL)
+      +'<p class="note">Itens pendentes acumulados até ao fim do mês, desde o primeiro extracto desta conta. Saldo da Tesouraria: último «Remanescente» do mapa de saldos (tbl_SaldosMapa) até essa data.</p></div>';
+    el.hidden=false;
+    $("conc-mes-fechar-painel").onclick=()=>{mesAberto=null;desenharMes();};
+    $("conc-mes-imprimir").onclick=()=>imprimirMes(nomeMes,r.nome);
+    if($("conc-mes-fechar"))$("conc-mes-fechar").onclick=e=>fecharMes("fechar",r,e.target);
+    if($("conc-mes-reabrir"))$("conc-mes-reabrir").onclick=e=>fecharMes("reabrir",r,e.target);
+  }
+  async function fecharMes(accao,r,b){
+    const [a,m]=r.per.split("-").map(Number), nomeMes=nomesMesRH[m-1]+" "+a;
+    let motivo="";
+    if(accao==="reabrir"){motivo=(window.prompt("Motivo para reabrir "+nomeMes+" (fica registado):","")||"").trim();if(motivo.length<5){progresso("Reabertura cancelada: indique o motivo (pelo menos 5 caracteres).","conc-erro");return;}}
+    else if(!confirm("Fechar "+nomeMes+" da conta "+r.nome+"?\n\nDepois de fechado, nenhuma conciliação deste mês pode ser gravada ou desfeita sem reabrir (com motivo)."))return;
+    b.disabled=true;
+    const resumo="Saldo extracto "+(r.saldoBanco==null?"—":mt(r.saldoBanco))+"; reconciliado "+(r.ajustado==null?"—":mt(r.ajustado))+"; mapa "+(r.mapa?mt(r.mapa.rem):"—")+"; diferença "+(r.diferenca==null?"—":mt(r.diferenca))+"; "+r.encMes.length+" encargo(s) justificados";
+    try{
+      await ctx().escrever({operacao:"banco.fechar_periodo",id_pedido:crypto.randomUUID(),id_conta:r.conta,periodo:r.per,accao,motivo,justificados:r.encMes.map(x=>x.id),resumo});
+      sessao.fechos.push({Tabela:"Fecho_Conciliacao",Chave:r.conta+"|"+r.per,"Valor Novo":accao==="fechar"?"Fechado":"Reaberto",Utilizador:window.TES_UTILIZADOR?.nome()||"",Data:new Date().toISOString().slice(0,10),Motivo:motivo,Resultado:resumo});
+      progresso(nomeMes+(accao==="fechar"?" fechado.":" reaberto."),"conc-ok");
+    }catch(e){progresso(e.message,"conc-erro");}
+    desenharMes(); desenharMapa();
+  }
+  function imprimirMes(nomeMes,conta){
+    const w=window.open("","_blank"); if(!w){progresso("O navegador bloqueou a janela de impressão: permita janelas deste site.","conc-erro");return;}
+    const corpo=$("conc-mes-relatorio").cloneNode(true); corpo.querySelectorAll("details").forEach(d=>d.setAttribute("open",""));
+    w.document.write('<!DOCTYPE html><html lang="pt"><head><meta charset="utf-8"><title>Reconciliação '+esc(conta)+' '+esc(nomeMes)+'</title><style>body{font:13px system-ui,sans-serif;margin:24px;color:#0f172a}h1{font-size:18px;margin:0}h4{margin:16px 0 6px}table{border-collapse:collapse;width:100%;margin:6px 0}td{padding:4px 6px;border-bottom:1px solid #e2e8f0}.num{text-align:right;white-space:nowrap}.forte td{font-weight:700}.dif td{color:#b91c1c}summary{font-weight:600;margin-top:8px}.note{color:#475569;font-size:12px}.ass{margin-top:40px;display:flex;gap:60px}.ass div{border-top:1px solid #0f172a;padding-top:4px;width:220px}</style></head><body><h1>Grupo SIR · Reconciliação bancária</h1><p>'+esc(conta)+' · '+esc(nomeMes)+' · emitido em '+esc(dataPt(new Date().toISOString().slice(0,10)))+(window.TES_UTILIZADOR?.nome()?' por '+esc(TES_UTILIZADOR.nome()):'')+'</p>'+corpo.innerHTML+'<div class="ass"><div>Preparado por</div><div>Aprovado por</div></div></body></html>');
+    w.document.close(); w.focus(); setTimeout(()=>w.print(),300);
+  }
+  document.addEventListener("tes:bancos",()=>{if(mesAberto)desenharMes();});
   // ---------- Mapa da conciliação: conta × mês, completo / parcial / por conciliar, com a natureza ----------
   let mapaAno=null;
   const FAM_NOME={despesas:"Despesas e pagamentos",recebimentos:"Recebimentos",salarios:"Salários",fechos:"Fechos TPA / VD",encargos:"Encargos bancários",outros:"Outros"};
@@ -265,7 +360,7 @@
   function desenharMapa(){
     const el=$("conc-estado-mapa"); if(!el)return;
     const movs=movimentosBase(); if(!movs.length){el.innerHTML='<p class="note">'+(ctx().ligado()?"Ainda não há movimentos bancários gravados na base mãe.":"Ligue a Tesouraria para ver o mapa.")+'</p>';$("conc-estado-ano").replaceChildren();return;}
-    const mapa=C.mapaConciliacao(movs,conciliacoesBase());
+    const mapa=C.mapaConciliacao(movs,conciliacoesBase()), fechos=fechosBase();
     const anos=[...new Set([...mapa.values()].map(x=>Number(x.periodo.slice(0,4))))].sort((a,b)=>b-a);
     const ano=anos.includes(mapaAno)?mapaAno:anos[0];
     $("conc-estado-ano").replaceChildren(...anos.map(a=>{const o=new Option(String(a),String(a));o.selected=a===ano;return o;}));
@@ -282,13 +377,15 @@
       const cels=MESES_CURTOS.map((_,i)=>{const per=ano+"-"+String(i+1).padStart(2,"0"),x=mapa.get(conta+"|"+per),v=x&&val(x);if(!x||!v.total)return '<td class="rh-est vazio">—</td>';
         tot+=v.total;feitos+=v.conciliados;const f=fam==="encargos"?0:v.total-v.conciliados;falta+=f;
         const tit=(nomes.get(conta)||conta||"Sem conta")+" · "+MESES_CURTOS[i]+" "+ano+"\n"+linhasFam(x)+(f?"\nPor conciliar: "+x.porConciliarDebitos+" débito(s), "+x.porConciliarCreditos+" crédito(s)":"");
-        const estado=f===0?"completo":v.conciliados>0?"parcial":"por conciliar", txt=estado==="completo"?(fam==="encargos"?String(v.total):"✓"):f+"";
-        return '<td class="rh-est '+(estado==="completo"?"ok":estado==="parcial"?"parcial":"falta")+'"><button type="button" data-mapa="'+esc(conta)+'|'+per+'" title="'+esc(tit)+'">'+txt+'</button></td>';}).join("");
+        const estado=f===0?"completo":v.conciliados>0?"parcial":"por conciliar", fx=fechos.get(conta+"|"+per), fech=fx?.estado==="Fechado";
+        const txt=fech?"🔒":estado==="completo"?(fam==="encargos"?String(v.total):"✓"):f+"";
+        const tit2=tit+(fech?"\nFechado por "+(fx.por||"—")+(fx.data?" em "+dataPt(fx.data):""):fx?.estado==="Reaberto"?"\nReaberto por "+(fx.por||"—")+": "+fx.motivo:"");
+        return '<td class="rh-est '+(fech?"ok fechado":estado==="completo"?"ok":estado==="parcial"?"parcial":"falta")+'"><button type="button" data-mapa="'+esc(conta)+'|'+per+'" title="'+esc(tit2)+'">'+txt+'</button></td>';}).join("");
       return '<tr><th title="'+esc(nomes.get(conta)||conta)+'">'+esc((nomes.get(conta)||conta||"Sem conta").slice(0,38))+'</th>'+cels+'<td class="num conc-mapa-falta">'+(falta?falta:"✓")+'</td></tr>';}).join("");
     const pct=tot?Math.floor(feitos*1000/tot)/10:0, encAno=[...mapa.values()].filter(x=>x.periodo.startsWith(ano+"-")).reduce((n,x)=>n+x.encargos,0);
     el.innerHTML='<p class="note"><strong>'+ano+(fam?' · '+FAM_NOME[fam]:'')+':</strong> '+(fam==="encargos"?tot.toLocaleString("pt-PT")+' encargos bancários, justificados pela natureza (não entram no «por conciliar»).':tot.toLocaleString("pt-PT")+' movimentos, '+feitos.toLocaleString("pt-PT")+' conciliados ('+pct.toLocaleString("pt-PT")+'%), '+(tot-feitos).toLocaleString("pt-PT")+' por conciliar'+(fam?'':' · '+encAno.toLocaleString("pt-PT")+' encargos bancários à parte')+'.')+'</p>'
       +'<div class="rh-est-wrap"><table class="rh-est-tab conc-mapa-tab"><thead><tr><th>Conta</th>'+MESES_CURTOS.map(m=>'<th>'+m+'</th>').join("")+'<th>Por conciliar</th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
-      +'<p class="note"><span class="rh-est-leg ok">✓</span> completo · <span class="rh-est-leg parcial">N</span> parcial, faltam N movimentos · <span class="rh-est-leg falta">N</span> nada conciliado (N movimentos) · — sem extracto. Os encargos bancários ficam à parte, justificados pela natureza. Use «Natureza» para ver só despesas, recebimentos, salários, fechos TPA/VD ou encargos; passe o rato para o detalhe e clique para conciliar essa conta e mês.</p>';
+      +'<p class="note"><span class="rh-est-leg ok">✓</span> completo · <span class="rh-est-leg ok">🔒</span> fechado · <span class="rh-est-leg parcial">N</span> parcial, faltam N movimentos · <span class="rh-est-leg falta">N</span> nada conciliado (N movimentos) · — sem extracto. Os encargos bancários ficam à parte, justificados pela natureza. Use «Natureza» para ver só despesas, recebimentos, salários, fechos TPA/VD ou encargos; passe o rato para o detalhe e clique para conciliar essa conta e mês.</p>';
     el.querySelectorAll("[data-mapa]").forEach(b=>b.addEventListener("click",()=>abrirMesMapa(b.dataset.mapa)));
   }
   // Clique no mapa: escolhe a conta e o mês, carrega da base mãe os movimentos por conciliar, concilia logo e abre o
@@ -296,6 +393,7 @@
   function abrirMesMapa(chave){
     const [conta,per]=chave.split("|"),[a,m]=per.split("-").map(Number),fim=new Date(Date.UTC(a,m,0)).toISOString().slice(0,10);
     const nomeMes=MESES_CURTOS[m-1]+" "+a, sel=$("conc-conta");
+    mesAberto={conta,per}; desenharMes();
     if([...sel.options].some(o=>o.value===conta)){sel.value=conta;sel.dispatchEvent(new Event("change"));}
     if(!periodoConc.intervalo)modoIntervalo(true);
     $("conc-da-base").click(); // movimentos por conciliar desta conta (síncrono)
@@ -310,6 +408,7 @@
       const tab=fam==="salarios"?"salarios":fam==="fechos"?"fechos":fam==="encargos"?"encargos":"banco";
       const bt=document.querySelector('[data-conc-tab="'+tab+'"]'); if(bt)bt.click(); else {estado.tab=tab;desenharResultado();}
       const n=(estado.resultado.bancoSemPar||[]).length;
+      if(fechosBase().get(conta+"|"+per)?.estado==="Fechado"){$("conc-gravar").disabled=true;$("conc-fonte-pag").textContent=nomeMes+" está fechado: só consulta. Para alterar, reabra o mês (com motivo) no painel acima.";$("conc-mes-painel").scrollIntoView({block:"start",behavior:"smooth"});return;}
       $("conc-fonte-pag").textContent=nomeMes+": conciliação calculada. "+n+" movimento(s) do banco sem correspondência neste mês. Reveja as sugestões e grave.";
       $("conc-passo3").scrollIntoView({block:"start",behavior:"smooth"});
     },25);
@@ -1133,9 +1232,9 @@
     } else if (estado.tab === "gravados") {
       const porMovBase = new Map();
       for (const l of conciliacoesBase()) porMovBase.set(String(l.ID_Movimento), (porMovBase.get(String(l.ID_Movimento)) || []).concat([l]));
-      head = '<tr><th>Data banco</th><th>Descritivo banco</th><th class="num">Valor</th><th>Documento(s)</th><th>Tipo</th><th>Método</th><th></th></tr>';
+      head = '<tr><th>Data banco</th><th>Descritivo banco</th><th class="num">Valor</th><th>Documento(s)</th><th>Tipo</th><th>Método</th><th>Por / quando</th><th></th></tr>';
       body = estado.gravados.map((id) => M.get(id)).filter(Boolean).map((m) => { const ls = porMovBase.get(m.idBase) || [];
-        return '<tr data-mov="' + esc(m.id) + '"><td>' + esc(dataPt(m.data)) + '</td><td class="conc-wrap">' + esc(m.descricao) + '</td><td class="num">' + esc(mt(Math.abs(m.valor))) + "</td><td>" + ls.map((l) => esc(l.Documento || l.ID_Documento) + " (" + esc(mt(l.Valor)) + ")").join("<br>") + "</td><td>" + esc([...new Set(ls.map((l) => l.Tipo_Documento))].join(", ")) + "</td><td>" + esc([...new Set(ls.map((l) => l.Metodo))].join(", ")) + '</td><td class="conc-acoes"><button type="button" class="text-btn" data-res="desfazer-base" title="Remove esta conciliação da base mãe">Desfazer</button></td></tr>'; }).join("");
+        return '<tr data-mov="' + esc(m.id) + '"><td>' + esc(dataPt(m.data)) + '</td><td class="conc-wrap">' + esc(m.descricao) + '</td><td class="num">' + esc(mt(Math.abs(m.valor))) + "</td><td>" + ls.map((l) => esc(l.Documento || l.ID_Documento) + " (" + esc(mt(l.Valor)) + ")").join("<br>") + "</td><td>" + esc([...new Set(ls.map((l) => l.Tipo_Documento))].join(", ")) + "</td><td>" + esc([...new Set(ls.map((l) => l.Metodo))].join(", ")) + "</td><td>" + esc([...new Set(ls.map((l) => l.Utilizador).filter(Boolean))].join(", ") || "—") + (ls[0]?.Data_Importacao ? "<br><small>" + esc(dataPt(isoQualquer(ls[0].Data_Importacao))) + "</small>" : "") + '</td><td class="conc-acoes"><button type="button" class="text-btn" data-res="desfazer-base" title="Remove esta conciliação da base mãe">Desfazer</button></td></tr>'; }).join("");
     } else {
       head = '<tr><th>Requisição / recibo</th><th>Fornecedor / cliente</th><th class="num">Valor</th><th>Estado</th><th>Data</th><th>Despacho</th><th>Referência</th><th>Conta</th></tr>';
       body = tesourariaVisivel(res).map((id) => P.get(id)).filter(Boolean).map((p) => "<tr><td>" + esc(p.requisicao) + '</td><td class="conc-wrap">' + esc(p.fornecedor) + '</td><td class="num">' + esc(mt(p.valor)) + "</td><td>" + esc(p.estado) + "</td><td>" + esc((p.data ? dataPt(p.data) : "sem saída")) + "</td><td>" + esc(p.despacho) + "</td><td>" + esc(p.referencia) + "</td><td>" + esc([p.banco, p.conta].filter(Boolean).join(" · ")) + "</td></tr>").join("");
@@ -1238,6 +1337,8 @@
   async function gravarConciliacao() {
     if (!estado.resultado || estado.desactualizado) { progresso("Concilie antes de gravar.", "conc-erro"); return; }
     if (!escrita()) { progresso("Para gravar, ligue a base de dados e indique o endpoint de escrita do Power Automate (V9).", "conc-erro"); return; }
+    const fechados = periodosFechadosNaConciliacao();
+    if (fechados.length) { progresso("Período fechado: " + fechados.join(", ") + ". Reabra-o (com motivo) no painel do mês antes de gravar.", "conc-erro"); return; }
     const M = porMov(), P = porPag(), naBase = idsBase(), conta = contaSeleccionada();
     const ligacoes = [], lotesVD = [], semId = [], foraBase = [];
     for (const p of estado.resultado.pares.filter((x) => x.estado !== "sugerido" && !x.diferenca)) {
@@ -1286,7 +1387,9 @@
     if (!confirm((alvos.length > 1 ?  "Será desfeito todo o grupo (" + alvos.length + " movimentos). " : "") + "Remover da base mãe a conciliação deste movimento (" + dataPt(m.data) + ", " + mt(Math.abs(m.valor)) + " MT)?")) return;
     botao.disabled = true;
     try {
-      const r = await ctx().escrever({operacao: "banco.desfazer", id_pedido: crypto.randomUUID(), movimentos: alvos});
+      const motivo = (window.prompt("Motivo para desfazer (fica registado no tbl_log com o seu nome):", "") || "").trim();
+      if (motivo.length < 5) { progresso("Anulação cancelada: indique um motivo (pelo menos 5 caracteres).", "conc-erro"); botao.disabled = false; return; }
+      const r = await ctx().escrever({operacao: "banco.desfazer", id_pedido: crypto.randomUUID(), movimentos: alvos, motivo});
       alvos.forEach(id=>sessao.desfeitos.add(id)); sessao.conciliacoes = sessao.conciliacoes.filter(l=>!alvos.includes(l.ID_Movimento));
       executar(); avisarBancos();
       progresso(String(r.mensagem || "Conciliação removida.") + " O movimento voltou a estar por conciliar.", "conc-ok");
@@ -1304,7 +1407,7 @@
 
   // ---------- Arranque ----------
   function modo() { $("conc-modo").textContent = escrita() ? "Grava na base mãe pelo Power Automate" : ctx().ligado() ? "Consulta ligada · sem endpoint de escrita" : "Modo demonstração · não grava"; }
-  document.addEventListener("tes:contexto", () => { preencherContas(); modo(); desenharBase(); invalidar(); desenharMapa(); });
+  document.addEventListener("tes:contexto", () => { preencherContas(); modo(); desenharBase(); invalidar(); desenharMapa(); if (mesAberto) desenharMes(); });
   modo();
   document.querySelector('[data-view="conciliacao"]')?.addEventListener("click", preencherContas);
   preencherContas();
