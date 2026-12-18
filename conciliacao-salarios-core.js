@@ -252,6 +252,46 @@
     return {pares, semDebito};
   }
 
-  const api = {individuais, historico, sugerir, grupoManual, lancamentosSalariais, comparar, eSalario, blocos, nomeBloco, escalao, escalaoDe, escaloesNoTexto, mesesNoTexto};
+
+  // Estado de conciliação por empresa e mês: compara os salários finalizados no RH com os já conciliados na base mãe
+  // (tbl_ConciliacaoBancaria, Tipo_Documento «salario», contados por ID_Documento distinto).
+  function estadoPeriodos(periodos, conciliacoes) {
+    const conc = new Map();
+    for (const l of conciliacoes || []) {
+      if (norm(l.Tipo_Documento) !== "salario" || !l.Periodo_RH || !l.Empresa_RH) continue;
+      const k = norm(l.Empresa_RH) + "|" + String(l.Periodo_RH);
+      if (!conc.has(k)) conc.set(k, new Set());
+      conc.get(k).add(String(l.ID_Documento));
+    }
+    const out = new Map();
+    for (const p of periodos || []) {
+      const per = p.ano + "-" + String(p.mes).padStart(2, "0"), k = norm(p.empresa) + "|" + per;
+      const feitos = conc.has(k) ? conc.get(k).size : 0, total = Number(p.finalizados) || 0;
+      out.set(p.empresa + "|" + per, {empresa: p.empresa, periodo: per, ano: p.ano, mes: p.mes, finalizados: total, conciliados: feitos,
+        estado: total > 0 && feitos >= total ? "conciliado" : feitos > 0 ? "parcial" : "por conciliar"});
+    }
+    return out;
+  }
+
+  // Junta as conciliações individuais (um salário, um débito) do mesmo mês, empresa e pagadora numa só entrada do histórico.
+  function agruparIndividuais(grupos) {
+    const out = [], juntos = new Map();
+    for (const g of grupos || []) {
+      if (!g.individual || g.salarios.length !== 1) { out.push(g); continue; }
+      const k = g.empresa + "|" + g.periodos.join("+") + "|" + g.pagadora;
+      let j = juntos.get(k);
+      if (!j) { j = {id: "ind:" + k, tipo: "individuais", empresa: g.empresa, pagadora: g.pagadora, metodo: "Pagamentos individuais", periodos: g.periodos.slice(), gravado: "", individual: false, salarios: [], movimentos: [], lancamentos: [], itens: [], totais: {salarios: 0, banco: 0, lancamentos: 0}}; juntos.set(k, j); out.push(j); }
+      const m = g.movimentos[0] || {};
+      j.itens.push({...g.salarios[0], data: m.data || "", conta: m.conta || "", descricao: m.descricao || "", valorBanco: m.valor || 0});
+      j.salarios.push(g.salarios[0]); j.movimentos.push(...g.movimentos);
+      j.totais.salarios = Math.round((j.totais.salarios + g.totais.salarios) * 100) / 100;
+      j.totais.banco = Math.round((j.totais.banco + g.totais.banco) * 100) / 100;
+      if (g.gravado > j.gravado) j.gravado = g.gravado;
+    }
+    for (const j of juntos.values()) j.itens.sort((a, b) => String(a.data).localeCompare(String(b.data)) || String(a.codigo).localeCompare(String(b.codigo), "pt", {numeric: true}));
+    return out;
+  }
+
+  const api = {estadoPeriodos, agruparIndividuais, individuais, historico, sugerir, grupoManual, lancamentosSalariais, comparar, eSalario, blocos, nomeBloco, escalao, escalaoDe, escaloesNoTexto, mesesNoTexto};
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.TES_SALARIOS_CORE = api;
 })(typeof window !== "undefined" ? window : globalThis);

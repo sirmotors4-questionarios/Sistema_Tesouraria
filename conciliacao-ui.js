@@ -561,12 +561,19 @@
     else if(valores.length===1)el.value=String(valores[0]);
     el.disabled=!valores.length;
   }
+  function estadosRH(){return rhCore.estadoPeriodos(rhPeriodos,conciliacoesBase());}
   function filtrosRH(){
     opcoesRH("rh-salary-company",[...new Set(rhPeriodos.map(p=>p.empresa))].sort((a,b)=>a.localeCompare(b)),"Seleccione empresa");
     const e=$("rh-salary-company").value;
     opcoesRH("rh-salary-year",[...new Set(rhPeriodos.filter(p=>p.empresa===e).map(p=>p.ano))].sort((a,b)=>b-a),"Seleccione ano");
     const a=Number($("rh-salary-year").value);
-    opcoesRH("rh-salary-month",[...new Set(rhPeriodos.filter(p=>p.empresa===e&&p.ano===a).map(p=>p.mes))].sort((a,b)=>a-b),"Seleccione mês",v=>{const p=rhPeriodos.find(p=>p.empresa===e&&p.ano===a&&p.mes===v);return nomesMesRH[v-1]+(Number.isInteger(p?.finalizados)?" ("+p.finalizados+" finalizados)":"");});
+    const est=estadosRH(), estDe=(mes,ano=a)=>est.get(e+"|"+ano+"-"+String(mes).padStart(2,"0"));
+    const mesesE=[...new Set(rhPeriodos.filter(p=>p.empresa===e&&p.ano===a).map(p=>p.mes))].sort((a,b)=>a-b);
+    // Um mês com todos os salários finalizados já conciliados fica bloqueado (✓); os parciais mostram quantos faltam
+    if(estDe(Number($("rh-salary-month").value))?.estado==="conciliado")$("rh-salary-month").value="";
+    opcoesRH("rh-salary-month",mesesE,"Seleccione mês",v=>{const x=estDe(v);return nomesMesRH[v-1]+(!x?"":x.estado==="conciliado"?" — ✓ conciliado ("+x.finalizados+")":x.estado==="parcial"?" — faltam "+(x.finalizados-x.conciliados)+" de "+x.finalizados:" — por conciliar ("+x.finalizados+")");});
+    for(const o of $("rh-salary-month").options)if(o.value&&estDe(Number(o.value))?.estado==="conciliado")o.disabled=true;
+    if($("rh-salary-month").selectedOptions[0]?.disabled)$("rh-salary-month").value="";
     // Empresa pagadora: os salários de uma empresa podem ser pagos pelas contas/lançamentos de outra do grupo
     const pg=$("rh-salary-payer"), pgAnt=pg.value, nomes=[...new Set((ctx().empresas?.()||[]).map(x=>x.nome).filter(Boolean))].sort((x,y)=>x.localeCompare(y));
     pg.replaceChildren(new Option(e?"A mesma ("+e+")":"A mesma empresa",""),...nomes.filter(n=>!e||n.toLowerCase()!==e.toLowerCase()).map(n=>new Option(n,n)));
@@ -575,7 +582,7 @@
     // Outros meses da mesma empresa: um lote pode pagar escalões de meses diferentes
     const m=Number($("rh-salary-month").value), marcados=new Set([...document.querySelectorAll("[data-rh-extra]:checked")].map(x=>x.value));
     const extra=rhPeriodos.filter(p=>p.empresa===e&&!(p.ano===a&&p.mes===m)).sort((x,y)=>y.ano-x.ano||y.mes-x.mes);
-    $("rh-salary-extra-list").innerHTML=extra.length?extra.map(p=>{const k=p.ano+"-"+String(p.mes).padStart(2,"0");return '<label class="conc-check"><input type="checkbox" data-rh-extra value="'+k+'" '+(marcados.has(k)?"checked":"")+'> '+nomesMesRH[p.mes-1]+" "+p.ano+'</label>';}).join(""):'<span class="note">Sem outros meses para esta empresa.</span>';
+    $("rh-salary-extra-list").innerHTML=extra.length?extra.map(p=>{const k=p.ano+"-"+String(p.mes).padStart(2,"0");const x=estDe(p.mes,p.ano),feito=x?.estado==="conciliado";return '<label class="conc-check'+(feito?' rh-feito':'')+'"><input type="checkbox" data-rh-extra value="'+k+'" '+(marcados.has(k)&&!feito?"checked":"")+(feito?" disabled":"")+'> '+nomesMesRH[p.mes-1]+" "+p.ano+(feito?' <small>✓ conciliado</small>':x?.estado==="parcial"?' <small>faltam '+(x.finalizados-x.conciliados)+'</small>':'')+'</label>';}).join(""):'<span class="note">Sem outros meses para esta empresa.</span>';
     $("rh-salary-extra").hidden=!e;
   }
   async function carregarCatalogoRH(forcar=false){
@@ -645,6 +652,8 @@
     try{
       if(!ctx().ligado()||!estado.resultado||estado.desactualizado)throw Error("Ligue a Tesouraria e execute primeiro a conciliação bancária.");
       const empresa=$("rh-salary-company").value.trim(),ano=Number($("rh-salary-year").value),mes=Number($("rh-salary-month").value);
+      const jaFeito=estadosRH().get(empresa+"|"+ano+"-"+String(mes).padStart(2,"0"));
+      if(jaFeito?.estado==="conciliado")throw Error(nomesMesRH[mes-1]+" "+ano+" da "+empresa+" já está conciliado ("+jaFeito.conciliados+" de "+jaFeito.finalizados+" salários). Escolha um mês por conciliar.");
       status.textContent="A consultar salários e comparar movimentos…";
       const periodos=[[ano,mes],...[...document.querySelectorAll("[data-rh-extra]:checked")].map(x=>x.value.split("-").map(Number))];
       const lotes=[];
@@ -795,10 +804,26 @@
   }
   // ---------- Histórico das conciliações salariais gravadas ----------
   let histFiltro={empresa:null,ano:""};
+  // Grelha empresa × mês: ✓ conciliado (bloqueado), parcial (faltam N) ou por conciliar; clicar escolhe o período
+  let grelhaAno=null;
+  function estadoGrelhaRH(){
+    if(!rhPeriodos.length)return "";
+    const est=estadosRH(), anos=[...new Set(rhPeriodos.map(p=>p.ano))].sort((a,b)=>b-a);
+    const ano=anos.includes(grelhaAno)?grelhaAno:(anos.includes(Number($("rh-salary-year").value))?Number($("rh-salary-year").value):anos[0]);
+    const empresas=[...new Set(rhPeriodos.map(p=>p.empresa))].sort((a,b)=>a.localeCompare(b)), meses=[...Array(12)].map((_,i)=>i+1);
+    const cel=(e,m)=>{const x=est.get(e+"|"+ano+"-"+String(m).padStart(2,"0"));if(!x)return '<td class="rh-est vazio">—</td>';
+      const t=x.estado==="conciliado"?"✓":x.estado==="parcial"?(x.finalizados-x.conciliados)+" por conc.":x.finalizados+"";
+      const tit=e+" · "+nomesMesRH[m-1]+" "+ano+": "+x.conciliados+" de "+x.finalizados+" salários conciliados";
+      return x.estado==="conciliado"?'<td class="rh-est ok" title="'+esc(tit)+'">'+t+'</td>':'<td class="rh-est '+(x.estado==="parcial"?"parcial":"falta")+'"><button type="button" data-rh-periodo="'+esc(e)+'|'+ano+'|'+m+'" title="'+esc(tit)+' — clique para conciliar">'+esc(t)+'</button></td>';};
+    return '<div class="rh-estado"><div class="rh-hist-cab"><h4>Estado da conciliação salarial <small>por empresa e mês</small></h4><label>Ano<select id="rh-est-ano">'+anos.map(a=>'<option'+(a===ano?" selected":"")+'>'+a+'</option>').join("")+'</select></label></div>'
+      +'<div class="rh-est-wrap"><table class="rh-est-tab"><thead><tr><th>Empresa</th>'+meses.map(m=>'<th>'+nomesMesRH[m-1].slice(0,3)+'</th>').join("")+'</tr></thead><tbody>'
+      +empresas.map(e=>'<tr><th>'+esc(e)+'</th>'+meses.map(m=>cel(e,m)).join("")+'</tr>').join("")+'</tbody></table></div>'
+      +'<p class="note"><span class="rh-est-leg ok">✓</span> conciliado (bloqueado) · <span class="rh-est-leg parcial">N</span> parcial, faltam N · <span class="rh-est-leg falta">N</span> por conciliar (N salários finalizados) · — sem salários finalizados no RH. Clique num mês por conciliar para o escolher.</p></div>';
+  }
   function desenharHistoricoRH(){
     const el=$("rh-salary-historico"); if(!el)return;
     if(estado.tab!=="salarios"){el.innerHTML="";return;}
-    const todos=rhCore.historico(conciliacoesBase());
+    const todos=rhCore.agruparIndividuais(rhCore.historico(conciliacoesBase()));
     const empresas=[...new Set(todos.map(g=>g.empresa).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
     const anos=[...new Set(todos.flatMap(g=>g.periodos.map(p=>p.slice(0,4))))].sort().reverse();
     // Por omissão segue a «Empresa RH» escolhida acima; o filtro do histórico pode mudar para outra ou «Todas»
@@ -810,6 +835,11 @@
     const dif=g=>g.salarios.length&&Math.round(g.totais.salarios*100)!==Math.round(g.totais.banco*100)?' <span class="rh-dif">≠ banco '+esc(mt(g.totais.banco))+'</span>':"";
     const pagoPor=g=>g.pagadora?' <small>pago pela '+esc(g.pagadora)+'</small>':"";
     const linha=g=>{
+      if(g.tipo==="individuais"){
+        const tab='<table class="pg-tabela"><thead><tr><th>Código</th><th>Nome</th><th>Data do débito</th><th>Conta</th><th class="num">Valor (MT)</th></tr></thead><tbody>'+g.itens.map(x=>'<tr><td>'+esc(x.codigo)+'</td><td>'+esc(x.nome)+'</td><td>'+esc(dataPt(x.data))+'</td><td>'+esc(x.conta)+'</td><td class="num">'+esc(mt(x.valor))+'</td></tr>').join("")+'</tbody></table>';
+        const datas=[...new Set(g.itens.map(x=>x.data).filter(Boolean))].sort(), intervalo=datas.length?dataPt(datas[0])+(datas.length>1?" a "+dataPt(datas[datas.length-1]):""):"";
+        return '<details class="rh-hist-grupo"><summary><span class="rh-hist-per">'+esc(per(g))+'</span><span><strong>Pagamentos individuais</strong>'+pagoPor(g)+'<br><small>'+g.itens.length+' salários · '+g.itens.length+' débito(s) individuais'+(intervalo?' de '+esc(intervalo):'')+(g.gravado?' · gravado em '+esc(dataPt(g.gravado)):"")+'</small></span><span class="num">'+esc(mt(g.totais.salarios))+dif(g)+'</span></summary>'+tab+'</details>';
+      }
       if(g.individual){const x=g.salarios[0];
         return '<div class="rh-hist-ind"><span class="rh-hist-per">'+esc(per(g))+'</span><span>'+(x?esc((x.codigo?x.codigo+" · ":"")+x.nome):esc(g.lancamentos.map(l=>l.documento).join("; ")||"Lançamento de salário"))+pagoPor(g)+'</span><span class="num">'+esc(mt(x?x.valor:g.totais.lancamentos))+'</span><small>'+esc(movTxt(g))+'</small></div>';}
       const tabSal='<table class="pg-tabela"><thead><tr><th>Código</th><th>Nome</th><th>Mês</th><th class="num">Valor (MT)</th></tr></thead><tbody>'+g.salarios.map(x=>'<tr><td>'+esc(x.codigo)+'</td><td>'+esc(x.nome)+'</td><td>'+esc(nomeMes(x.periodo))+'</td><td class="num">'+esc(mt(x.valor))+'</td></tr>').join("")+'</tbody></table>';
@@ -818,12 +848,16 @@
     };
     const opt=(v,t,sel)=>'<option value="'+esc(v)+'"'+(v===sel?" selected":"")+'>'+esc(t)+'</option>';
     const total=lista.reduce((n,g)=>n+(g.salarios.length?g.totais.salarios:g.totais.lancamentos),0);
-    el.innerHTML='<div class="rh-hist-cab"><h4>Histórico de conciliações salariais <small>gravadas na base mãe</small></h4>'
+    el.innerHTML=estadoGrelhaRH()+'<div class="rh-hist-cab"><h4>Histórico de conciliações salariais <small>gravadas na base mãe</small></h4>'
       +'<label>Empresa<select id="rh-hist-empresa">'+opt("","Todas",emp)+empresas.map(e=>opt(e,e,emp)).join("")+'</select></label>'
       +'<label>Ano<select id="rh-hist-ano">'+opt("","Todos",histFiltro.ano)+anos.map(a=>opt(a,a,histFiltro.ano)).join("")+'</select></label></div>'
       +(lista.length?'<p class="note">'+lista.length+' conciliação(ões) · '+esc(mt(total))+' MT. Os lotes aparecem resumidos: clique para ver os nomes e os valores individuais; os pagamentos individuais aparecem um a um.</p>'+lista.map(linha).join(""):'<p class="note">Ainda não há conciliações salariais gravadas'+(emp?" para "+esc(emp):"")+'.</p>');
     $("rh-hist-empresa").addEventListener("change",e=>{histFiltro.empresa=e.target.value;desenharHistoricoRH();});
     $("rh-hist-ano").addEventListener("change",e=>{histFiltro.ano=e.target.value;desenharHistoricoRH();});
+    $("rh-est-ano")?.addEventListener("change",e=>{grelhaAno=Number(e.target.value);desenharHistoricoRH();});
+    el.querySelectorAll("[data-rh-periodo]").forEach(b=>b.addEventListener("click",()=>{const [e,a,m]=b.dataset.rhPeriodo.split("|");
+      $("rh-salary-company").value=e;filtrosRH();$("rh-salary-year").value=a;filtrosRH();$("rh-salary-month").value=m;filtrosRH();limparRH();
+      $("rh-salary-status").textContent=e+" · "+nomesMesRH[Number(m)-1]+" "+a+" escolhido. Clique «Sincronizar e comparar».";$("rh-salary-company").scrollIntoView({block:"center",behavior:"smooth"});}));
   }
   function desenharEscaloesRH(){
     const el=$("rh-salary-escaloes"); if(!el)return;
