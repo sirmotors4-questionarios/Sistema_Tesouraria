@@ -1020,6 +1020,95 @@
   }
 
 
+
+  // ---------- Investigação: ficha do movimento, «porque não há sugestão» e pesquisa global ----------
+  const fmtMT = (n) => Number(n).toLocaleString("pt-PT", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  // Todos os documentos da natureza certa (débito ↔ pagamentos/despesas; crédito ↔ recibos/VD), com cada critério
+  // explicado (sim / perto / nao / falta) — também os que falham — ordenados: primeiro os que pontuam, depois os mais
+  // próximos. emUso: id do documento → texto de onde já está usado (outro movimento, conciliação gravada…).
+  function analisarMovimento(mov, docs, {tolerancia = 5, emUso = new Map(), contaMov = ""} = {}) {
+    const credito = Number(mov.valor) > 0, vm = centimos(Math.abs(mov.valor));
+    const desc = chaveTexto((mov.descricao || "") + " " + (mov.referencia || "")), descSem = desc.replace(/[^a-z0-9]/g, "");
+    const out = [];
+    for (const p of docs || []) {
+      if ((p.tipo === "recibo" || p.tipo === "vd") !== credito) continue;
+      const vp = centimos(Math.abs(p.valor)); if (!vp) continue;
+      const rel = Math.abs(vm - vp) / Math.max(vm, 1), dias = p.data ? diasEntre(mov.data, p.data) : null;
+      const ch = p.cheque ? relacaoCheque(mov, p) : {tipo: ""};
+      const forn = [...new Set(fichas(p.fornecedor).filter((t) => desc.includes(t)))];
+      const refs = [["referencia", "referência"], ["despacho", "nº de despacho"], ["requisicao", "nº de requisição"]]
+        .filter(([c]) => { const r = chaveTexto(p[c]).replace(/[^a-z0-9]/g, ""); return r.length >= 4 && descSem.includes(r); }).map(([, n]) => n);
+      const pt = pontuar(mov, p, tolerancia);
+      const criterios = [
+        {campo: "Valor", ok: vm === vp ? "sim" : rel <= 0.02 ? "perto" : "nao", detalhe: vm === vp ? "igual" : "documento " + fmtMT(vp / 100) + " · banco " + fmtMT(vm / 100) + " (difere " + fmtMT((vm - vp) / 100) + "; " + (rel * 100).toFixed(1).replace(".", ",") + "%)"},
+        {campo: "Data", ok: dias == null ? "falta" : Math.abs(dias) <= tolerancia ? "sim" : Math.abs(dias) <= tolerancia * 3 ? "perto" : "nao",
+          detalhe: dias == null ? "documento sem data de saída" : dias === 0 ? "mesma data" : "banco " + Math.abs(dias) + " dia(s) " + (dias > 0 ? "depois" : "antes") + (Math.abs(dias) > tolerancia ? " — fora da tolerância de " + tolerancia + " dia(s)" : "")},
+      ];
+      if (p.cheque) criterios.push({campo: "Cheque", ok: ch.tipo === "igual" || ch.tipo === "abreviado" ? "sim" : ch.tipo === "parecido" ? "perto" : ch.tipo === "diferente" ? "nao" : "falta",
+        detalhe: "nº " + p.cheque + (ch.banco ? " · no banco " + ch.banco : " · o nº não aparece no descritivo")});
+      criterios.push({campo: credito ? "Cliente" : "Fornecedor", ok: forn.length ? "sim" : "falta", detalhe: forn.length ? "no descritivo: " + forn.join(", ") : "não aparece no descritivo"});
+      if (refs.length) criterios.push({campo: "Referências", ok: "sim", detalhe: refs.join(", ") + " no descritivo"});
+      if (contaMov && p.idConta && p.idConta !== contaMov) criterios.push({campo: "Conta", ok: "nao", detalhe: "o documento é de outra conta" + (p.banco || p.conta ? " (" + [p.banco, p.conta].filter(Boolean).join(" ") + ")" : "")});
+      if (emUso.has(p.id)) criterios.push({campo: "Disponível", ok: "nao", detalhe: emUso.get(p.id)});
+      const proximidade = (vm === vp ? 100 : Math.max(0, 60 - rel * 600)) + (dias == null ? 0 : Math.max(0, 30 - Math.abs(dias) * 2)) + forn.length * 8 + refs.length * 15 + (ch.tipo === "igual" ? 40 : 0);
+      out.push({doc: p, pontos: pt && !emUso.has(p.id) && !(contaMov && p.idConta && p.idConta !== contaMov) ? pt.pontos : null, motivos: pt ? pt.motivos : [], criterios, proximidade});
+    }
+    out.sort((a, b) => (b.pontos ?? -1) - (a.pontos ?? -1) || b.proximidade - a.proximidade);
+    return out;
+  }
+  // Explicação para um movimento sem par, a partir da análise: o que falha no candidato mais próximo.
+  function porqueSemSugestao(analise, {credito = false, curto = false} = {}) {
+    analise = analise || [];
+    if (curto) {
+      const c = (analise || []).filter((x) => x.criterios.some((k) => (k.campo === "Valor" && k.ok !== "nao") || (["Cheque", "Referências", "Fornecedor", "Cliente"].includes(k.campo) && k.ok === "sim")));
+      if (!c.length) return [credito ? "Sem recibo parecido na Tesouraria" : "Sem documento parecido na Tesouraria"];
+      if (c[0].pontos != null) return ["Candidato com " + c[0].pontos + " pontos: rever alternativas"];
+      const f = c[0].criterios.find((k) => k.ok === "nao") || c[0].criterios.find((k) => k.ok === "perto");
+      return ["Mais próximo: " + (c[0].doc.requisicao || c[0].doc.fornecedor || "documento") + (f ? " — " + f.campo.toLowerCase() + " " + (f.campo === "Valor" ? "diferente" : f.campo === "Data" ? "fora da tolerância" : "não bate") : "")];
+    }
+    if (!analise.length) return [credito ? "Não há recibos nem VD na Tesouraria que possam corresponder a este crédito (no período e na conta)." : "Não há pagamentos nem despesas na Tesouraria que possam corresponder a este débito (no período e na conta). Pode faltar registar a despesa, ou é um encargo, transferência entre contas ou salário."];
+    // Só conta como «candidato» um documento plausível: valor até 20% de diferença, ou cheque/referências/fornecedor no descritivo
+    const plausivel = (x) => x.criterios.some((c) => (c.campo === "Valor" && c.ok !== "nao") || ((c.campo === "Cheque" || c.campo === "Referências") && c.ok === "sim") || ((c.campo === "Fornecedor" || c.campo === "Cliente") && c.ok === "sim"));
+    const cand = analise.filter(plausivel);
+    if (!cand.length) return [(credito ? "Nenhum recibo ou VD parecido" : "Nenhum documento de saída parecido") + " na Tesouraria (valor até 20% de diferença, cheque, referência ou nome). " + (credito ? "Pode faltar registar o recebimento, ou é uma transferência entre contas." : "Pode faltar registar a despesa, ou é um encargo, transferência entre contas ou salário.")];
+    analise = cand;
+    const m = analise[0], falhas = m.criterios.filter((c) => c.ok === "nao" || (c.ok === "falta" && (c.campo === "Data")));
+    if (m.pontos != null) return ["O candidato mais forte (" + m.pontos + " pontos) não chegou para sugestão automática ou está empatado com outro: confirme na lista de alternativas."];
+    return ["Candidato mais próximo: " + (m.doc.requisicao || m.doc.fornecedor || m.doc.id) + " — " + (falhas.length ? falhas.map((c) => c.campo.toLowerCase() + ": " + c.detalhe).join("; ") : "critérios fracos (só proximidade)") + "."];
+  }
+  // Conciliações anteriores com um descritivo do banco parecido (sem números): o que costuma estar por trás.
+  function historicoDescritivo(mov, conciliacoes, {limite = 6} = {}) {
+    const fic = (t) => new Set(chaveTexto(String(t || "").replace(/\d+/g, " ")).split(/[^a-z]+/).filter((x) => x.length >= 3 && !PALAVRAS_VAZIAS.has(x)));
+    const alvo = fic(mov.descricao); if (alvo.size < 2) return [];
+    const grupos = new Map();
+    for (const c of conciliacoes || []) {
+      if (String(c.Tipo_Documento) === "salario" || !c.Descritivo_Banco) continue;
+      const f = fic(c.Descritivo_Banco); let com = 0; for (const t of f) if (alvo.has(t)) com++;
+      if (com / Math.max(1, Math.min(alvo.size, f.size)) < 0.75 || com < 2) continue;
+      const k = String(c.Tipo_Documento) + "|" + String(c.Documento || c.ID_Documento);
+      const g = grupos.get(k) || {tipo: String(c.Tipo_Documento), documento: String(c.Documento || c.ID_Documento), vezes: 0, ultimo: "", valor: Number(c.Valor) || 0};
+      g.vezes++; const d = String(c.Data_Banco || ""); if (d > g.ultimo) g.ultimo = d; grupos.set(k, g);
+    }
+    return [...grupos.values()].sort((a, b) => b.vezes - a.vezes || b.ultimo.localeCompare(a.ultimo)).slice(0, limite);
+  }
+  // Pesquisa global: um número procura por valor (com margem em %); texto procura todas as palavras.
+  function pesquisar(consulta, {movimentos = [], documentos = [], conciliacoes = []} = {}, {margem = 0, limite = 60} = {}) {
+    const q = String(consulta || "").trim(); if (!q) return {movimentos: [], documentos: [], conciliacoes: [], tipo: ""};
+    const numTxt = q.replace(/\s/g, ""), eNum = /^-?[\d.,]+$/.test(numTxt) && /\d/.test(numTxt);
+    let alvo = null;
+    if (eNum) { const t = numTxt.includes(",") ? numTxt.replace(/\./g, "").replace(",", ".") : (numTxt.match(/\./g) || []).length > 1 ? numTxt.replace(/\./g, "") : numTxt; alvo = Math.abs(Number(t)); }
+    const palavras = eNum ? [] : chaveTexto(q).split(/\s+/).filter(Boolean);
+    const okValor = (v) => { const a = Math.abs(Number(v) || 0); return margem > 0 ? Math.abs(a - alvo) <= alvo * margem / 100 + 0.005 : centimos(a) === centimos(alvo); };
+    const okTexto = (...campos) => { const h = chaveTexto(campos.filter(Boolean).join(" ")); return palavras.every((w) => h.includes(w)); };
+    // nº de cheque / referência também se procuram como texto quando o número é inteiro (sem casas decimais)
+    const eRef = eNum && /^\d{4,}$/.test(numTxt), contem = (...c) => eRef && c.some((x) => String(x || "").replace(/\D/g, "").includes(numTxt));
+    const ms = movimentos.filter((m) => (eNum ? okValor(m.valor) || contem(m.descricao, m.referencia) : okTexto(m.descricao, m.referencia, m.contaTexto)));
+    const ds = documentos.filter((p) => (eNum ? okValor(p.valor) || contem(p.cheque, p.referencia, p.requisicao, p.despacho) : okTexto(p.fornecedor, p.descricao, p.requisicao, p.despacho, p.referencia, p.cheque)));
+    const cs = conciliacoes.filter((c) => (eNum ? okValor(c.Valor) || okValor(c.Valor_Banco) || contem(c.Documento, c.ID_Documento) : okTexto(c.Documento, c.Descritivo_Banco, c.ID_Documento, c.Utilizador)));
+    const ord = (a, b) => String(b.data || b.Data_Banco || "").localeCompare(String(a.data || a.Data_Banco || ""));
+    return {tipo: eNum ? "valor" : "texto", alvo, movimentos: ms.sort(ord).slice(0, limite), documentos: ds.sort(ord).slice(0, limite), conciliacoes: cs.sort(ord).slice(0, limite),
+      totais: {movimentos: ms.length, documentos: ds.length, conciliacoes: cs.length}};
+  }
   // Mapa da conciliação: por conta e mês, quantos movimentos do extracto (tbl_MovimentosBancarios) estão conciliados
   // (ID_Movimento em tbl_ConciliacaoBancaria), separados pela mesma natureza dos separadores da conciliação:
   // despesas/pagamentos, recebimentos, salários, fechos TPA/VD e encargos bancários. Os encargos bancários ficam
@@ -1068,5 +1157,5 @@
     textoParaMovimentos, validar, pontuar, conciliar, pagamentosParaConciliar, resumo, relatorio, csv, formatar, CAMPOS,
     idsMovimentos, nomePadronizado, contaDoFicheiro, mesmaConta, movimentosParaBase, movimentosDaBase, pagamentosDaTabela,
     codigoRecibo, reciboDasColunas, chaveRecibo, familiaRecibo, reciboNoTexto, numeroDaConta, contasComMesmoNumero,
-    encargoBancario, agruparEncargos, fechoTPA, terminalFecho, candidatosFechos, separarPendentes, mapaConciliacao});
+    encargoBancario, agruparEncargos, fechoTPA, terminalFecho, candidatosFechos, separarPendentes, mapaConciliacao, analisarMovimento, porqueSemSugestao, historicoDescritivo, pesquisar});
 });

@@ -258,6 +258,120 @@
   $("conc-ano").addEventListener("change",()=>aplicarAnoConciliacao());
   $("conc-intervalo").addEventListener("click",()=>modoIntervalo(!periodoConc.intervalo));
   anosConciliacao([]); aplicarAnoConciliacao(false);
+  // ---------- Investigação: ficha do movimento, «porque não há sugestão», pesquisa global ----------
+  const somaDias=(iso,d)=>new Date(Date.parse(iso)+d*86400000).toISOString().slice(0,10);
+  // Documentos de saída de todas as contas numa janela (para mostrar também os de outra conta, fora do período ou já conciliados)
+  function documentosAlargados(de,ate){
+    const f={de,ate,toleranciaDias:0}, tbl=T("tblPagamentos");
+    try{return tbl.length?C.pagamentosDaTabela(tbl,ctx().registos(),f):C.pagamentosParaConciliar(ctx().registos(),f);}catch(e){console.warn("Investigação: documentos",e);return [];}
+  }
+  function recibosBase(){
+    return T("tbl_Recibos").map(r=>({id:"rc|"+r.ID_Recibo,tipo:"recibo",idDocumento:String(r.ID_Recibo||""),valor:Number(r.Valor)||0,data:isoQualquer(r.Data),fornecedor:String(r.Cliente||""),requisicao:String(r.Documento||((r.Tipo_Documento||"")+" "+(r.Serie||"")+"/"+(r.Numero||""))).trim(),referencia:String(r.Referencia||""),conta:String(r.Conta_Bancaria||""),empresa:String(r.Empresa||"")}));
+  }
+  // Onde cada documento já está usado: conciliação gravada (com quem e quando) ou par desta conciliação com outro movimento
+  function documentosEmUso(movId){
+    const out=new Map(), M=porMov(), porDoc=new Map();
+    for(const l of conciliacoesBase()) porDoc.set(String(l.Tipo_Documento)+"|"+String(l.ID_Documento),l);
+    const txtBase=l=>"já conciliado na base com o movimento de "+dataPt(isoQualquer(l.Data_Banco))+" ("+mt(Math.abs(Number(l.Valor_Banco)||0))+")"+(l.Utilizador?" por "+l.Utilizador:"");
+    const docs=[...estado.pagamentos,...(estado.investigacao?.alargados||[])];
+    for(const p of docs){const l=porDoc.get(p.tipo+"|"+p.idDocumento)||(p.idDespesa&&porDoc.get("despesa|"+p.idDespesa));if(l)out.set(p.id,txtBase(l));}
+    for(const par of estado.resultado?.pares||[]){ if(par.mov===movId||(par.movs||[]).includes(movId))continue; const om=M.get(par.mov);
+      for(const id of par.pags) if(!out.has(id)) out.set(id,(par.estado==="sugerido"?"sugerido":"emparelhado")+" com o movimento de "+(om?dataPt(om.data)+" ("+mt(Math.abs(om.valor))+")":"outro movimento"));}
+    return out;
+  }
+  function analiseDe(m){
+    const tol=Math.max(0,Math.min(30,Number($("conc-tol").value)||0));
+    const inv=estado.investigacao||(estado.investigacao={});
+    if(!inv.alargados||inv.chave!==estado.resultado){ // uma vez por cálculo: janela larga, todas as contas
+      const {de="",ate=""}=estado.periodoCalc||{}, d0=de||m.data, d1=ate||m.data;
+      inv.alargados=[...documentosAlargados(somaDias(d0,-60),somaDias(d1,60)),...recibosBase().filter(r=>r.data>=somaDias(d0,-60)&&r.data<=somaDias(d1,60))]; inv.chave=estado.resultado;
+    }
+    const vistos=new Set(), docs=[];
+    for(const p of [...estado.pagamentos,...inv.alargados]){ const k=p.tipo+"|"+(p.idDocumento||p.id); if(vistos.has(k))continue; vistos.add(k); docs.push(p); }
+    const contaMov=m.idContaCad||contaSeleccionada().id||"";
+    return {tol,analise:C.analisarMovimento(m,docs,{tolerancia:tol,emUso:documentosEmUso(m.id),contaMov}),contaMov};
+  }
+  function estadoDoMovimento(m){
+    const res=estado.resultado; if(!res)return "";
+    if(estado.gravados.includes(m.id)){const ls=conciliacoesBase().filter(l=>String(l.ID_Movimento)===String(m.idBase));return "Já conciliado na base: "+ls.map(l=>(l.Documento||l.ID_Documento)+" ("+l.Tipo_Documento+")").join("; ")+(ls[0]?.Utilizador?" · por "+ls[0].Utilizador:"");}
+    const par=res.pares.find(p=>p.mov===m.id||(p.movs||[]).includes(m.id)); const P=porPag();
+    if(par)return (par.estado==="sugerido"?"Sugerido":par.estado==="confirmado"?"Confirmado nesta sessão":"Conciliado automaticamente")+": "+par.pags.map(id=>P.get(id)).filter(Boolean).map(p=>(p.requisicao||p.fornecedor)+" · "+mt(p.valor)).join("; ")+" ("+par.pontos+" pontos)";
+    if((res.encargos||[]).includes(m.id))return "Encargo bancário (justificado pela natureza).";
+    if((res.fechos||[]).includes(m.id))return "Fecho TPA / VD por justificar.";
+    return "Sem correspondência.";
+  }
+  let fichaMov=null;
+  function abrirFicha(movId){
+    const m=porMov().get(movId), el=$("conc-ficha"); if(!m||!el)return; fichaMov=movId;
+    const {tol,analise}=analiseDe(m), semPar=(estado.resultado?.bancoSemPar||[]).includes(m.id), credito=m.valor>0;
+    const P=new Set(estado.resultado?.tesourariaSemPar||[]);
+    const chip=c=>'<span class="inv-c '+c.ok+'" title="'+esc(c.detalhe)+'"><b>'+esc(c.campo)+'</b> '+esc(c.detalhe)+'</span>';
+    const cartao=(a,i)=>{const p=a.doc, livre=P.has(p.id)&&semPar&&a.criterios.some(c=>c.campo==="Valor"&&c.ok==="sim");
+      return '<div class="inv-cand'+(i===0?" topo":"")+'"><div class="inv-cand-cab"><span class="conc-pontos" title="Pontuação (0–100); — = não passa nas regras">'+(a.pontos??"—")+'</span><strong>'+esc((p.requisicao||p.idDocumento||"")+" · "+(p.fornecedor||p.descricao||"").slice(0,48))+'</strong><span class="num">'+esc(mt(p.valor))+'</span></div>'
+        +'<div class="inv-meta">'+esc([p.tipo, p.data?"saída "+dataPt(p.data):"sem data de saída", p.despacho, p.cheque?"cheque "+p.cheque:p.referencia, [p.banco,p.conta].filter(Boolean).join(" ")].filter(Boolean).join(" · "))+'</div>'
+        +'<div class="inv-crit">'+a.criterios.map(chip).join("")+'</div>'
+        +(livre?'<button type="button" class="btn conc-mini" data-inv-associar="'+esc(p.id)+'">Associar a este movimento</button>':'')+'</div>';};
+    const hist=C.historicoDescritivo(m,conciliacoesBase());
+    const melhor=analise[0];
+    const lado=melhor?'<table class="inv-lado"><thead><tr><th></th><th>Banco</th><th>Documento mais próximo</th></tr></thead><tbody>'
+      +[["Data",dataPt(m.data),melhor.doc.data?dataPt(melhor.doc.data):"—"],["Valor",mt(Math.abs(m.valor)),mt(melhor.doc.valor)],["Texto",m.descricao,(melhor.doc.fornecedor||"")+(melhor.doc.descricao?" — "+melhor.doc.descricao:"")],["Referência",m.referencia||"—",[melhor.doc.cheque&&"cheque "+melhor.doc.cheque,melhor.doc.referencia,melhor.doc.despacho].filter(Boolean).join(" · ")||"—"]]
+        .map(([k,a,b])=>'<tr><th>'+k+'</th><td>'+esc(a)+'</td><td>'+esc(b)+'</td></tr>').join("")+'</tbody></table>':"";
+    el.innerHTML='<div class="inv-topo"><h3>Investigar movimento</h3><button type="button" class="text-btn" id="conc-ficha-fechar" aria-label="Fechar">✕</button></div>'
+      +'<div class="inv-mov"><div class="inv-valor '+(credito?"cr":"db")+'">'+(credito?"+":"−")+esc(mt(Math.abs(m.valor)))+'</div><div>'+esc(dataPt(m.data))+' · '+esc(m.contaTexto||contaSeleccionada().designacao||m.conta||"")+'</div><p>'+esc(m.descricao)+'</p>'+(m.referencia?'<small>Ref. '+esc(m.referencia)+'</small>':'')+(m.saldo!=null&&m.saldo!==""?'<small> · saldo '+esc(mt(m.saldo))+'</small>':'')+'</div>'
+      +'<p class="inv-estado">'+esc(estadoDoMovimento(m))+'</p>'
+      +(semPar?'<div class="inv-porque"><strong>Porque não há sugestão?</strong>'+C.porqueSemSugestao(analise,{credito}).map(t=>'<p>'+esc(t)+'</p>').join("")+'</div>':'')
+      +lado
+      +'<h4>Alternativas <small>'+analise.length+' documento(s) '+(credito?"de entrada":"de saída")+' analisados · tolerância '+tol+' dia(s)</small></h4>'
+      +(analise.length?analise.slice(0,12).map(cartao).join(""):'<p class="note">Nenhum documento da mesma natureza na janela de ±60 dias.</p>')
+      +'<h4>Histórico deste descritivo</h4>'+(hist.length?'<ul class="inv-hist">'+hist.map(h=>'<li><b>'+esc(h.documento)+'</b> · '+esc(h.tipo)+' · '+h.vezes+' vez(es), última '+esc(dataPt(isoQualquer(h.ultimo)))+'</li>').join("")+'</ul>':'<p class="note">Sem conciliações anteriores com um descritivo parecido.</p>')
+      +'<p class="note">Legenda: <span class="inv-c sim">bate</span> <span class="inv-c perto">perto</span> <span class="inv-c nao">não bate</span> <span class="inv-c falta">sem informação</span></p>';
+    el.hidden=false; el.focus();
+    $("conc-ficha-fechar").onclick=fecharFicha;
+    el.querySelectorAll("[data-inv-associar]").forEach(b=>b.onclick=()=>associarDaFicha(m.id,b.dataset.invAssociar));
+  }
+  function fecharFicha(){const el=$("conc-ficha");if(el)el.hidden=true;fichaMov=null;}
+  function associarDaFicha(movId,pagId){
+    const res=estado.resultado; if(!res||!res.bancoSemPar.includes(movId)||!res.tesourariaSemPar.includes(pagId))return;
+    const par={mov:movId,pags:[pagId],pontos:100,motivos:["associação manual (investigação)"],tipo:"1:1",estado:"confirmado"};
+    res.pares.push(par); estado.confirmados.push(par);
+    res.bancoSemPar=res.bancoSemPar.filter(id=>id!==movId); res.tesourariaSemPar=res.tesourariaSemPar.filter(id=>id!==pagId);
+    fecharFicha(); estado.tab="conciliados"; desenharResultado();
+    progresso("Associação feita. Reveja em «Conciliados» e grave.","conc-ok");
+  }
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&fichaMov)fecharFicha();});
+  // Lupa em cada linha com movimento e pista curta nos movimentos sem par
+  function lupasNasLinhas(){
+    const res=estado.resultado; if(!res)return;
+    const M=porMov(), semPar=new Set(res.bancoSemPar||[]);
+    document.querySelectorAll("#conc-res-body tr[data-mov]").forEach(tr=>{
+      const id=tr.dataset.mov, td=tr.querySelector("td"); if(!td||td.querySelector(".inv-lupa"))return;
+      const b=document.createElement("button"); b.type="button"; b.className="inv-lupa"; b.title="Investigar este movimento"; b.setAttribute("aria-label","Investigar"); b.textContent="🔍";
+      b.addEventListener("click",ev=>{ev.stopPropagation();abrirFicha(id);}); td.prepend(b);
+      if(estado.tab==="banco"&&semPar.has(id)){const m=M.get(id); if(!m)return; const pista="🔍 "+C.porqueSemSugestao(analiseDe(m).analise,{credito:m.valor>0,curto:true})[0]; const d=tr.querySelector(".conc-wrap"); if(d){const s=document.createElement("small");s.className="inv-pista";s.textContent=pista;d.appendChild(s);}}
+    });
+  }
+  // Pesquisa global
+  function procurar(){
+    const q=$("conc-procurar").value.trim(), out=$("conc-procura-res"); if(!q){out.hidden=true;return;}
+    const nomes=new Map(ctx().contas().map(c=>[String(c.ID_Conta),contaTexto(c)]));
+    const conc=new Map(); for(const l of conciliacoesBase()){const k=String(l.ID_Movimento);if(!conc.has(k))conc.set(k,[]);conc.get(k).push(l);}
+    const movs=movimentosBase().map(l=>({id:String(l.ID_Movimento??""),data:isoQualquer(l.Data_Movimento),valor:Number(l.Valor)||0,descricao:String(l.Descricao??""),referencia:String(l.Referencia??""),conta:String(l.ID_Conta??""),contaTexto:nomes.get(String(l.ID_Conta??""))||String(l.Conta??"")}));
+    const porDoc=new Map(); for(const l of conciliacoesBase())porDoc.set(String(l.Tipo_Documento)+"|"+String(l.ID_Documento),l);
+    const docs=[...documentosAlargados("",""),...recibosBase()];
+    const r=C.pesquisar(q,{movimentos:movs,documentos:docs,conciliacoes:conciliacoesBase()},{margem:Number($("conc-procurar-margem").value)||0});
+    const tab=(tit,n,tot,cab,linhas)=>'<details open><summary>'+esc(tit)+' ('+(tot>n?n+" de "+tot:tot)+')</summary>'+(n?'<div class="table-wrap"><table class="pg-tabela"><thead><tr>'+cab.map(c=>'<th>'+c+'</th>').join("")+'</tr></thead><tbody>'+linhas+'</tbody></table></div>':'<p class="note">Nada encontrado.</p>')+'</details>';
+    const estadoMov=m=>{const ls=conc.get(m.id);return ls?'<span class="inv-c sim">conciliado</span> '+esc(ls.map(l=>(l.Documento||l.ID_Documento)).slice(0,2).join("; "))+(ls[0].Utilizador?' · '+esc(ls[0].Utilizador):''):'<span class="inv-c perto">por conciliar</span>';};
+    const estadoDoc=p=>{const l=porDoc.get(p.tipo+"|"+p.idDocumento)||(p.idDespesa&&porDoc.get("despesa|"+p.idDespesa));return l?'<span class="inv-c sim">conciliado</span> com o movimento de '+esc(dataPt(isoQualquer(l.Data_Banco)))+(l.Utilizador?' · '+esc(l.Utilizador):''):'<span class="inv-c perto">livre</span>';};
+    out.innerHTML='<div class="inv-procura-cab"><strong>Resultados para «'+esc(q)+'»</strong>'+(r.tipo==="valor"?' <small>(valor '+esc(mt(r.alvo))+(Number($("conc-procurar-margem").value)?" ± "+$("conc-procurar-margem").value+"%":"")+'; números inteiros também procuram cheque/referência)</small>':'')+'<button type="button" class="text-btn" id="conc-procura-fechar">Fechar</button></div>'
+      +tab("Movimentos do extracto",r.movimentos.length,r.totais.movimentos,["Data","Conta","Descritivo","Valor","Estado",""],r.movimentos.map(m=>'<tr><td>'+esc(dataPt(m.data))+'</td><td>'+esc(m.contaTexto)+'</td><td class="conc-wrap">'+esc(m.descricao)+'</td><td class="num">'+esc(mt(m.valor))+'</td><td>'+estadoMov(m)+'</td><td>'+(m.conta?'<button type="button" class="text-btn" data-procura-mes="'+esc(m.conta+"|"+m.data.slice(0,7))+'" data-procura-mov="'+esc(m.id)+'">Abrir mês</button>':'')+'</td></tr>').join(""))
+      +tab("Documentos da Tesouraria",r.documentos.length,r.totais.documentos,["Data","Documento","Fornecedor / cliente","Valor","Conta","Estado"],r.documentos.map(p=>'<tr><td>'+esc(p.data?dataPt(p.data):"—")+'</td><td>'+esc([p.tipo,p.requisicao,p.despacho,p.cheque&&"cheque "+p.cheque].filter(Boolean).join(" · "))+'</td><td>'+esc(p.fornecedor||p.descricao||"")+'</td><td class="num">'+esc(mt(p.valor))+'</td><td>'+esc([p.banco,p.conta].filter(Boolean).join(" "))+'</td><td>'+estadoDoc(p)+'</td></tr>').join(""))
+      +tab("Conciliações gravadas",r.conciliacoes.length,r.totais.conciliacoes,["Data banco","Documento","Tipo","Valor","Descritivo do banco","Por"],r.conciliacoes.map(l=>'<tr><td>'+esc(dataPt(isoQualquer(l.Data_Banco)))+'</td><td>'+esc(l.Documento||l.ID_Documento)+'</td><td>'+esc(l.Tipo_Documento)+'</td><td class="num">'+esc(mt(l.Valor))+'</td><td class="conc-wrap">'+esc(String(l.Descritivo_Banco||"").slice(0,70))+'</td><td>'+esc(l.Utilizador||"—")+'</td></tr>').join(""));
+    out.hidden=false;
+    $("conc-procura-fechar").onclick=()=>{out.hidden=true;};
+    out.querySelectorAll("[data-procura-mes]").forEach(b=>b.onclick=()=>{const idBase=b.dataset.procuraMov;abrirMesMapa(b.dataset.procuraMes);setTimeout(()=>{const m=estado.movimentos.find(x=>String(x.idBase)===idBase);if(m)abrirFicha(m.id);},700);});
+  }
+  $("conc-procurar-ir").addEventListener("click",procurar);
+  $("conc-procurar").addEventListener("keydown",e=>{if(e.key==="Enter")procurar();});
   // ---------- Fecho do mês por conta e reconciliação de saldos ----------
   // Fechos: últimas entradas «Fecho_Conciliacao» do registo tbl_log (Fechado / Reaberto), mais as desta sessão.
   function fechosBase(){
@@ -1241,6 +1355,7 @@
     }
     $("conc-res-head").innerHTML = head;
     $("conc-res-body").innerHTML = body || '<tr><td colspan="9" class="empty">Nada nesta lista.</td></tr>';
+    try { lupasNasLinhas(); } catch (e) { console.warn("Investigação", e); }
   }
   document.querySelectorAll("[data-conc-tab]").forEach((b) => b.addEventListener("click", () => { estado.tab = b.dataset.concTab; desenharResultado(); if(estado.tab==="salarios"&&rhApi.ligado()&&!rhCatalogoCarregado&&!rhCatalogoOcupado)carregarCatalogoRH(); }));
   $("conc-res-body").addEventListener("click", (e) => {

@@ -327,3 +327,17 @@ disponíveis na associação manual. Os contadores do resumo e do separador segu
   comparado com o último Remanescente do tbl_SaldosMapa; diferença por explicar. «Imprimir / PDF» com espaço para
   assinaturas.
 - base.consultar devolve também tbl_log, filtrado às entradas Fecho_Conciliacao e tbl_ConciliacaoBancaria.
+
+## Investigação
+
+- **🔍 em cada linha com movimento** abre a ficha lateral: movimento completo (descritivo, referência, saldo), estado
+  actual, «Porque não há sugestão?», banco lado a lado com o documento mais próximo, **todas as alternativas** da
+  mesma natureza (documentos do período e, numa janela de ±60 dias, de todas as contas e recibos do PRIMAVERA) com cada
+  critério explicado — valor, data/tolerância, cheque, fornecedor/cliente, referências, conta, disponibilidade (já
+  conciliado na base ou emparelhado com outro movimento) — e o histórico de conciliações com descritivo parecido.
+  «Associar a este movimento» para documentos livres com o mesmo valor. Esc fecha.
+- Em «Banco sem correspondência», cada movimento traz uma pista curta (sem documento parecido / mais próximo e o que
+  falha). Só conta como candidato um documento plausível (valor até 20%, ou cheque, referência ou nome no descritivo).
+- **Procurar** (no mapa): um valor (formatos 1 234,56 / 1.234,56, margem exacto/±1%/±5%), um nº inteiro (também cheque
+  e referências) ou texto; mostra movimentos do extracto, documentos da Tesouraria e conciliações gravadas, com o
+  estado (conciliado onde, quando e por quem / livre). «Abrir mês» concilia esse mês e abre a ficha do movimento.
