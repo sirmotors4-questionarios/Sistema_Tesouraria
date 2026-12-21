@@ -38,6 +38,7 @@
     {id: "saidas", nome: "Saídas e pagamentos", ecra: "pagamentos"},
     {id: "conciliacao", nome: "Conciliação", ecra: "conciliacao"},
     {id: "fundos", nome: "Fundos de maneio", ecra: "fundos"},
+    {id: "emprestimos", nome: "Empréstimos", ecra: "emprestimos"},
   ]);
   const GRAV = Object.freeze({critico: 3, atencao: 2, info: 1});
 
@@ -69,6 +70,11 @@
     {id: "F3", dominio: "fundos", gravidade: "critico", titulo: "Despesa do fundo também despachada ou paga pelo banco", porque: "A despesa foi paga com o dinheiro do fundo e de novo pelo banco: pagamento em duplicado.", caminho: "Retire a despesa do fundo ou anule o despacho / a saída bancária."},
     {id: "F4", dominio: "fundos", gravidade: "atencao", titulo: "Despesa do fundo anterior à entrega", porque: "O gestor não podia ter pago com um fundo que ainda não tinha recebido: data errada ou despesa de outro fundo.", caminho: "Corrija a data da despesa ou retire-a deste fundo."},
     {id: "F5", dominio: "fundos", gravidade: "info", titulo: "Fundo fechado por override", porque: "Fechou-se sem justificação completa: a Direcção deve conhecer cada caso.", caminho: "Veja o motivo e quem autorizou no fundo; complete os documentos em falta."},
+    {id: "M1", dominio: "emprestimos", gravidade: "critico", titulo: "Prestação de empréstimo vencida por pagar", porque: "Prestação em atraso gera juros de mora, marca a empresa na Central de Riscos e pode levar o banco a executar garantias.", caminho: "Pague a prestação ou, se já saiu do banco, ligue o débito à prestação em Empréstimos."},
+    {id: "M2", dominio: "emprestimos", gravidade: "atencao", titulo: "Débito de crédito no banco sem empréstimo", porque: "Amortizações, juros e selo de crédito debitados que não estão ligados a nenhum empréstimo: o capital em dívida e a previsão ficam errados.", caminho: "Em Empréstimos, registe o empréstimo (se faltar) e ligue o débito à prestação."},
+    {id: "M3", dominio: "emprestimos", gravidade: "atencao", titulo: "Juros de mora ou de atraso debitados", porque: "Custo evitável: o banco cobrou juros por pagamento tardio.", caminho: "Garanta saldo na conta de débito antes do vencimento (veja as prestações dos próximos 30 dias)."},
+    {id: "M4", dominio: "emprestimos", gravidade: "atencao", titulo: "Empréstimo a colaborador com prestações em atraso", porque: "O desconto no salário não foi feito ou não foi registado: o valor pode não ser recuperado.", caminho: "Registe o desconto (ou combine com o RH o desconto em falta)."},
+    {id: "M5", dominio: "emprestimos", gravidade: "info", titulo: "Empréstimo sem conta de débito", porque: "Sem a conta, os débitos do banco não são sugeridos para as prestações.", caminho: "Indique a conta de débito no cadastro do empréstimo."},
     {id: "C2", dominio: "conciliacao", gravidade: "info", titulo: "Conciliada com datas afastadas", porque: "Mais de 10 dias entre a data registada e a do banco: a data de saída registada está errada.", caminho: "Corrija a data de saída para a data do banco."},
   ]);
   const REGRA = new Map(REGRAS.map((r) => [r.id, r]));
@@ -77,7 +83,7 @@
    * (tbl_MovimentosBancarios), conciliacao (tbl_ConciliacaoBancaria), contas, despachos (TES_DESPACHOS.despachosDaBase),
    * saldosMapa, hoje, de, ate, classificar (m → "encargo"|"fecho"|null; opcional)} */
   function avaliar(base) {
-    const {registos = [], pagamentos = [], movimentos = [], conciliacao = [], contas = [], despachos = [], saldosMapa = [], hoje, classificar = () => null, fundosCiclos = []} = base;
+    const {registos = [], pagamentos = [], movimentos = [], conciliacao = [], contas = [], despachos = [], saldosMapa = [], hoje, classificar = () => null, fundosCiclos = [], emprestimos = [], ehDebitoCredito = null} = base;
     // Despesas pagas por um fundo de maneio: não passam por despacho nem pelo banco (regras próprias F*)
     const ehFundoMan = (r) => /^fundo( de)? maneio/.test(chave(r.categoria));
     const doFundo = (r) => (!!texto(r.idFundo) && !ehFundoMan(r)) || /^fundo( de)? maneio$/.test(chave(r.meio));
@@ -247,6 +253,28 @@
       const forn = new Set(rs.map((r) => chave(r.fornecedor).split(" ").slice(0, 2).join(" ")).filter((f) => f && !/levant/.test(f)));
       if (forn.size > 1 && rs.some((r) => noPer(iso(r.data)))) for (const r of rs) add("D6", {...ref(r), valor: num(r.valor), detalhe: "Cheque " + nr + " em " + forn.size + " fornecedores"});
     });
+
+    // ---------- Empréstimos ----------
+    for (const e of emprestimos) {
+      if (e.estado === "Anulado") continue;
+      const refE = {id: "emp:" + e.id, ref: e.id, descricao: e.contraparte, empresa: e.empresa, destino: "emprestimos"};
+      if (!e.descoberto) { aval.set("M5", aval.get("M5") + 1); if (!e.idConta && e.sentido === "Obtido") add("M5", {...refE, valor: e.capitalDivida, data: iso(e.registo?.Data_Contratacao)}); }
+      for (const p of e.parcelas || []) {
+        if (!noPer(p.data) || p.data > hoje) continue;
+        const k = e.sentido === "Concedido" ? "M4" : "M1";
+        aval.set(k, aval.get(k) + 1);
+        if (/atraso/i.test(p.estado) && p.emFalta > 0) add(k, {...refE, id: "parc:" + p.id, data: p.data, valor: p.emFalta, detalhe: "Prestação " + p.nr + " · " + p.diasAtraso + " dias"});
+      }
+    }
+    if (ehDebitoCredito) for (const m of movimentos) {
+      const d = iso(m.Data_Movimento), v = num(m.Valor), id = texto(m.ID_Movimento);
+      if (v >= 0 || !noPer(d) || d < inicio || !ehDebitoCredito(m.Descricao)) continue;
+      const desc = chave(m.Descricao), ref = {id: "mov:" + id, ref: contaNome.get(texto(m.ID_Conta)) || texto(m.ID_Conta), descricao: texto(m.Descricao), empresa: "", data: d, destino: "emprestimos"};
+      if (/mora|atraso/.test(desc)) { aval.set("M3", aval.get("M3") + 1); add("M3", {...ref, valor: -v}); }
+      if (/devedor|d\/o|descoberto/.test(desc)) continue; // juros de descoberto: contrato próprio, não prestação
+      aval.set("M2", aval.get("M2") + 1);
+      if (!movConc.has(id)) add("M2", {...ref, valor: -v});
+    }
 
     // ---------- Fundos de maneio ----------
     {

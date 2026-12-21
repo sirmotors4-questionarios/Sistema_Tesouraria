@@ -46,7 +46,7 @@
       rubricas: ["PATRIMÓNIO - CC", "VENDAS - CC", "ALUGUER DE VIATURAS E CARRUAGENS - CC", "OFICINA - CC", "DESPESAS GERAIS", "OUTROS FSE"]},
     {id: "PES", nome: "GASTOS COM PESSOAL", total: "TOTAL DE CUSTOS COM PESSOAL", sinal: -1, rubricas: ["SALÁRIOS E IMPOSTOS RELACIONADOS"]},
     {id: "INV", nome: "ACTIVIDADES DE INVESTIMENTO", total: "TOTAL DE PAGAMENTOS DE INVESTIMENTOS", sinal: -1, rubricas: ["INVESTIMENTOS"]},
-    {id: "FIN", nome: "ACTIVIDADES DE FINANCIAMENTO", total: "TOTAL DE PAGAMENTOS DE FINANCIAMENTO", sinal: -1, rubricas: ["PRESTAÇÕES BANCÁRIAS"]},
+    {id: "FIN", nome: "ACTIVIDADES DE FINANCIAMENTO", total: "TOTAL DE PAGAMENTOS DE FINANCIAMENTO", sinal: -1, rubricas: ["PRESTAÇÕES BANCÁRIAS", "EMPRÉSTIMOS A COLABORADORES"]},
     {id: "IMP", nome: "IMPOSTOS", total: "TOTAL DE GASTOS COM IMPOSTOS", sinal: -1, rubricas: ["IMPOSTOS E TAXAS"]},
   ];
   // Resultados do modelo (valores positivos = entradas líquidas)
@@ -258,6 +258,15 @@
           : classificarEntrada({tipoReceita: "", fonte: "", sector: "", empresa: emp, cliente: texto(rp?.Cliente) || texto(c.Documento)});
         if (!cls.seccao) continue;
         out.push({...b, empresa: emp !== "Sem empresa" ? emp : empConc, valor: v, fonte: "Conciliado (recibo)", regularidade: chave(rr?.Categoria).includes("fixa") ? "Mensal" : "", tipoCusto: "", contraparte: texto(rr?.Cliente || rp?.Cliente || c.Documento), ...cls});
+      } else if (tipo === "emprestimo") {
+        // Empréstimos: prestações (capital) e juros/selo/mora em Financiamento; desembolso recebido não é receita
+        const comp = texto(c.Documento).split(" · ").pop(), banco = texto(c.Motivos).split(" de ").slice(1).join(" de ") || "Empréstimos";
+        const recebido = num(c.Valor_Banco) > 0;
+        if (comp === "Desembolso" && recebido) continue;
+        if (comp === "Desembolso") { out.push({...b, empresa: empConc, valor: v, fonte: "Conciliado (empréstimo)", regularidade: "", tipoCusto: "", contraparte: banco, seccao: "FIN", rubrica: "EMPRÉSTIMOS A COLABORADORES", linha: "Concedidos · " + banco}); continue; }
+        if (recebido) continue; // reembolso de colaborador
+        out.push({...b, empresa: empConc, valor: v, fonte: "Conciliado (empréstimo)", regularidade: "Mensal", tipoCusto: "Custos Fixos", contraparte: banco, seccao: "FIN", rubrica: "PRESTAÇÕES BANCÁRIAS",
+          linha: banco + (["Juros", "Imposto de selo", "Mora"].includes(comp) ? " — juros e encargos" : " — capital")});
       } else if (tipo === "vd" || tipo === "fecho") {
         out.push({...b, empresa: empConc, valor: v, fonte: "Conciliado (VD/TPA)", regularidade: "", tipoCusto: "", contraparte: texto(c.Documento), seccao: "REC", rubrica: "OUTROS SERVIÇOS", linha: "Vendas a dinheiro (TPA / VD)"});
       } else semDoc.push(c);
@@ -359,7 +368,9 @@
    * corte: último mês fechado (AAAA-MM). Meses até ao corte = realizado; depois = previsão (no ano do orçamento e no
    * resto do ano corrente). ajustes: Map chaveLinha → {meses: {ym: valor}} | {pct}. */
   function chaveLinha(empresa, seccao, rubrica, linha) { return [empresa, seccao, rubrica, linha].join("|"); }
-  function construir({factos: fs = [], ano, corte, crescimento = 0, ajustes = new Map(), empresa = "", fimExtracto = "", mesesConferidos = null, semIntragrupo = false, mesesBase: base = null} = {}) {
+  /* contratos: [{empresa, seccao, rubrica, linha, meses: {ym: valor}, explicacao}] — valores conhecidos por contrato (plano dos
+   * empréstimos). Mandam na previsão dessas linhas; as outras linhas de PRESTAÇÕES BANCÁRIAS da mesma empresa passam a 0. */
+  function construir({factos: fs = [], ano, corte, crescimento = 0, ajustes = new Map(), empresa = "", fimExtracto = "", mesesConferidos = null, semIntragrupo = false, mesesBase: base = null, contratos = []} = {}) {
     if (semIntragrupo) fs = fs.filter((f) => !f.intragrupo);
     // Meses em que o extracto foi conferido com os registos (para as linhas «sem registo na Tesouraria»)
     const conferidos = (mesesConferidos ? [...mesesConferidos] : [...new Set(fs.filter((f) => f.lacuna).map((f) => f.ym))]).filter((m) => m <= corte).sort();
@@ -417,6 +428,21 @@
       previsoes.set(l.id, p);
       if (p.metodo === "pontual") { const k = chaveLinha(l.empresa, l.seccao, l.rubrica, "Pontuais diversos"); const a = pontuais.get(k) || {empresa: l.empresa, seccao: l.seccao, rubrica: l.rubrica, serie: new Map(), linhas: []}; l.serie.forEach((v, m) => a.serie.set(m, r2((a.serie.get(m) || 0) + v))); a.linhas.push(l.linha); pontuais.set(k, a); }
     }
+    // Contratos (plano dos empréstimos): previsão = plano
+    const comContrato = new Set();
+    for (const ct of contratos || []) {
+      if (empresa && ct.empresa !== empresa) continue;
+      const k = chaveLinha(ct.empresa, ct.seccao, ct.rubrica, ct.linha);
+      if (!linhas.has(k)) linhas.set(k, {id: k, empresa: ct.empresa, seccao: ct.seccao, rubrica: ct.rubrica, linha: ct.linha, serie: new Map(), regs: new Map(), tipos: new Map(), fontes: new Map([["Plano do empréstimo", 1]]), n: 0, contrapartes: new Map()});
+      const vals = new Map(); prever_.forEach((m) => vals.set(m, r2(num((ct.meses || {})[m]))));
+      previsoes.set(k, {valores: vals, metodo: "contrato", explicacao: ct.explicacao || "Plano de prestações do empréstimo."});
+      comContrato.add(ct.empresa + "|" + ct.rubrica);
+    }
+    for (const l of linhas.values()) if (comContrato.has(l.empresa + "|" + l.rubrica) && previsoes.get(l.id)?.metodo !== "contrato") {
+      const z = new Map(); prever_.forEach((m) => z.set(m, 0));
+      previsoes.set(l.id, {valores: z, metodo: "contrato", explicacao: "Previsão substituída pelo plano dos empréstimos registados (módulo Empréstimos)."});
+    }
+    for (const k of [...pontuais.keys()]) { const a = pontuais.get(k); if (comContrato.has(a.empresa + "|" + a.rubrica)) pontuais.delete(k); }
     // As linhas pontuais (0 cada uma) somam-se numa linha «Pontuais diversos» da rubrica, prevista pela média do conjunto
     const extra = new Map();
     for (const [k, a] of pontuais) {

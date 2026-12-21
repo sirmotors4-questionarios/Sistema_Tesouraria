@@ -122,7 +122,7 @@
     const comp = G.compromissos({porSair, registos, empresas, hoje: h, empresa: emp});
     const liqEmp = emp ? (liq.porEmpresa.find((e) => e.empresa === emp)?.saldo || 0) : liq.total;
     const prev = G.previsao({liquidezHoje: liqEmp, porSair, pendentes: registos.filter((r) => /^pendente$/i.test(String(r.estado || "").trim()) && !(r.idFundo && !/^fundo( de)? maneio/i.test(String(r.categoria || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")))).map((r) => ({...r, empresaOficial: G.empresaOficial(r.empresa, empresas)})),
-      saidas, entradas, registos, hoje: h, incluirPendentes: opc.pendentes, incluirAntigos: opc.antigos, empresa: emp, evolucao: liq.evolucao});
+      saidas, entradas, registos, hoje: h, incluirPendentes: opc.pendentes, incluirAntigos: opc.antigos, empresa: emp, evolucao: liq.evolucao, prestacoes: prestacoesEmprestimos(c, h, empresas)});
     const facI = G.fac({faturas: c.tabela("tbl_Faturas"), recibos: c.tabela("tbl_Recibos"), liquidacoes: c.tabela("tbl_Liquidacoes"), recebimentos: c.tabela("tbl_recebimentos"), empresas, per, empresa: emp, hoje: h});
     let chs = [], provisorias = 0, concPct = null;
     if (P) {
@@ -183,12 +183,20 @@
     return cartao({id: "gf-evolucao", cls: "c7", titulo: "Evolução da liquidez do Grupo", sub: "Últimas 26 semanas · último saldo conhecido de cada conta.", corpo: svg,
       tab: tabela(["Semana", "Liquidez", "Contas"], ev.map((e) => [dataPt(e.data), mt(e.total), e.contas]), [1, 2])});
   }
+  // Prestações de empréstimos por pagar (plano dos empréstimos obtidos)
+  function prestacoesEmprestimos(c, h, empresas) {
+    const EM = window.TES_EMPRESTIMOS; if (!EM) return [];
+    try {
+      const lista = EM.estado({emprestimos: c.tabela("tbl_Emprestimos"), parcelas: c.tabela("tbl_EmprestimoParcelas").map((p) => ({...p, Data_Vencimento: EM.iso(p.Data_Vencimento)})), pagamentos: c.tabela("tbl_EmprestimoPagamentos").map((g) => ({...g, Data: EM.iso(g.Data)})), hoje: h});
+      return EM.futuras(lista, {desde: h}).map((x) => ({...x, data: x.atrasada ? h : x.data, empresa: G.empresaOficial(x.empresa, empresas)}));
+    } catch (e) { console.warn("Gestão: empréstimos", e); return []; }
+  }
   function previsaoHtml(x) {
     const p = x.prev, s = p.semanas;
     const svg = barras({labels: s.map((l) => "S" + l.semana), agrupadas: true, largura: 1360, H: 300,
       series: [{nome: "Entradas", cor: COR.entradas, valores: s.map((l) => l.entradas)}, {nome: "Saídas", cor: COR.saidas, valores: s.map((l) => l.saidas)}],
       linha: {nome: "Saldo previsto", cor: COR.saldo, valores: s.map((l) => l.saldoFinal)},
-      dica: (i) => `Semana ${s[i].semana} · ${dataPt(s[i].inicio)}\nSaldo previsto: ${mt(s[i].saldoFinal)}\nEntradas: ${mt(s[i].entradas)}\nSaídas: ${mt(s[i].saidas)}\n  compromissos: ${mt(s[i].compromissos)}\n  ritmo corrente: ${mt(s[i].correntes)}` + (s[i].pendentes ? `\n  pendentes: ${mt(s[i].pendentes)}` : "")});
+      dica: (i) => `Semana ${s[i].semana} · ${dataPt(s[i].inicio)}\nSaldo previsto: ${mt(s[i].saldoFinal)}\nEntradas: ${mt(s[i].entradas)}\nSaídas: ${mt(s[i].saidas)}\n  compromissos: ${mt(s[i].compromissos)}\n  ritmo corrente: ${mt(s[i].correntes)}` + (s[i].pendentes ? `\n  pendentes: ${mt(s[i].pendentes)}` : "") + (s[i].emprestimos ? `\n  prestações de empréstimos: ${mt(s[i].emprestimos)}` : "")});
     const opt = (k, t) => `<label class="gf-opt"><input type="checkbox" data-gf-opt="${k}" ${opc[k] ? "checked" : ""}> ${t}</label>`;
     const fim = p.semanas[p.semanas.length - 1];
     return cartao({id: "gf-previsao", cls: "c12", titulo: "Previsão de tesouraria — 13 semanas", sub: `Saldo final previsto <b class="${fim.saldoFinal < 0 ? "neg" : ""}">${esc(mt(fim.saldoFinal))}</b> · mínimo <b class="${p.minimo.saldoFinal < 0 ? "neg" : ""}">${esc(mt(p.minimo.saldoFinal))}</b> na semana ${p.minimo.semana}` + (p.primeiraNegativa ? ` · <b class="neg">negativo a partir da semana ${p.primeiraNegativa.semana}</b>` : ""),
@@ -198,9 +206,10 @@
           <li>Ponto de partida: liquidez actual ${esc(mt(x.liqEmp))}.</li>
           <li>Entradas: ${esc(mt(p.entradaSemanal))} por semana — ${esc(p.fonteEntradas)}.</li>
           <li>Saídas: em cada semana, o maior entre o ritmo corrente (${esc(mt(p.saidaSemanal))}/semana, média das últimas 12 semanas) e os compromissos já despachados previstos (data do despacho + ${p.atraso} dia(s), atraso mediano até à saída).</li>
+          <li>Prestações de empréstimos (plano dos empréstimos, módulo Empréstimos): ${esc(mt(p.emprestimos))} nas 13 semanas, na semana do vencimento; as em atraso na semana 1.</li>
           <li>${p.incluirAntigos ? "Inclui" : "Exclui"} ${p.antigos.n} despacho(s) por sair há mais de 90 dias (${esc(mt(p.antigos.valor))}).</li>
           <li>${p.incluirPendentes ? "Inclui as despesas pendentes: P1–P3 nas semanas 1–4, as restantes repartidas pelas semanas 5–13." : "Não inclui as despesas pendentes (ainda não despachadas)."}</li></ul></details>`,
-      tab: tabela(["Semana", "Início", "Saldo inicial", "Entradas", "Compromissos", "Ritmo corrente", "Pendentes", "Saídas", "Saldo final"], s.map((l) => ["S" + l.semana, dataPt(l.inicio), mt(l.saldoInicial), mt(l.entradas), mt(l.compromissos), mt(l.correntes), mt(l.pendentes), mt(l.saidas), mt(l.saldoFinal)]), [2, 3, 4, 5, 6, 7, 8])});
+      tab: tabela(["Semana", "Início", "Saldo inicial", "Entradas", "Compromissos", "Ritmo corrente", "Pendentes", "Empréstimos", "Saídas", "Saldo final"], s.map((l) => ["S" + l.semana, dataPt(l.inicio), mt(l.saldoInicial), mt(l.entradas), mt(l.compromissos), mt(l.correntes), mt(l.pendentes), mt(l.emprestimos), mt(l.saidas), mt(l.saldoFinal)]), [2, 3, 4, 5, 6, 7, 8, 9])});
   }
   function saidasHtml(x) {
     const f = x.fluxo, emps = f.empresas.slice(0, 7), resto = f.empresas.slice(7);

@@ -22,16 +22,21 @@
     const ini = (n) => { let y = a, mm = m - n + 1; while (mm < 1) { mm += 12; y--; } return y + "-" + String(mm).padStart(2, "0") + "-01"; };
     return {tudo: {de: "", ate: h}, ano: {de: a + "-01-01", ate: h}, semestre: {de: ini(6), ate: h}, trimestre: {de: ini(3), ate: h}, mes: {de: ini(1), ate: h}}[st.periodo];
   }
+  function emprestimosEstado(c) {
+    const EM = window.TES_EMPRESTIMOS; if (!EM) return [];
+    try { return EM.estado({emprestimos: c.tabela("tbl_Emprestimos"), parcelas: c.tabela("tbl_EmprestimoParcelas").map((p) => ({...p, Data_Vencimento: EM.iso(p.Data_Vencimento)})), pagamentos: c.tabela("tbl_EmprestimoPagamentos").map((g) => ({...g, Data: EM.iso(g.Data)})), hoje: hoje()}); }
+    catch (e) { console.warn("Conformidade: empréstimos", e); return []; }
+  }
   function base() {
     const c = ctx(), C = window.TES_CONCILIACAO, D = window.TES_DESPACHOS, p = periodo();
     const classificar = C ? (m) => (C.encargoBancario?.(m) ? "encargo" : C.fechoTPA?.(m) ? "fecho" : null) : () => null;
     return {registos: c.registos(), pagamentos: c.tabela("tblPagamentos"), movimentos: c.tabela("tbl_MovimentosBancarios"), conciliacao: c.tabela("tbl_ConciliacaoBancaria"),
       contas: c.contas(), despachos: D ? D.despachosDaBase(c.tabela("tbl_Despachos"), c.tabela("tbl_DespachoLinhas")) : [], saldosMapa: c.tabela("tbl_SaldosMapa"),
-      mapa: c.tabela("tbl_MapaDespachos"), fundosCiclos: c.tabela("tbl_FundosCiclos"), hoje: hoje(), de: p.de, ate: p.ate, classificar};
+      mapa: c.tabela("tbl_MapaDespachos"), fundosCiclos: c.tabela("tbl_FundosCiclos"), emprestimos: emprestimosEstado(c), ehDebitoCredito: window.TES_EMPRESTIMOS?.ehDebitoDeCredito || null, hoje: hoje(), de: p.de, ate: p.ate, classificar};
   }
   // Avaliação partilhada (módulo e avisos), recalculada quando a base ou o período mudam
   function resultado() {
-    const c = ctx(), k = [st.periodo, c.registos().length, c.tabela("tblPagamentos").length, c.tabela("tbl_MovimentosBancarios").length, c.tabela("tbl_ConciliacaoBancaria").length, c.tabela("tbl_DespachoLinhas").length].join("|");
+    const c = ctx(), k = [st.periodo, c.registos().length, c.tabela("tblPagamentos").length, c.tabela("tbl_MovimentosBancarios").length, c.tabela("tbl_ConciliacaoBancaria").length, c.tabela("tbl_DespachoLinhas").length, c.tabela("tbl_EmprestimoPagamentos").length, c.tabela("tbl_EmprestimoParcelas").length].join("|");
     if (st.cache && st.chaveCache === k) return st.cache;
     const b = base(), r = K.avaliar(b);
     st.cache = {b, r, f: K.fluxo(b, r)}; st.chaveCache = k;

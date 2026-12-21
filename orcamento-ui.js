@@ -42,11 +42,28 @@
   function estadoGravado(empresa, ano) { const ls = gravadoDe(empresa, ano); return ls.length ? {estado: ls.some((l) => l.Estado === "Aprovado") ? "Aprovado" : "Rascunho", por: ls[0].Utilizador || "", quando: String(ls[0].Data_Actualizacao || "")} : null; }
   function chavePend(empresa) { return empresa + "|" + opc.ano; }
   // Modelo de uma empresa: previsão + ajustes gravados + ajustes por gravar; um orçamento aprovado usa os valores gravados
+  // Plano dos empréstimos obtidos por pagar → linhas de PRESTAÇÕES BANCÁRIAS por banco (capital / juros e encargos)
+  function contratosEmprestimos() {
+    const EM = window.TES_EMPRESTIMOS, c = ctx(); if (!EM || !c.tabela("tbl_Emprestimos").length) return [];
+    try {
+      const h = hojeIso(), lista = EM.estado({emprestimos: c.tabela("tbl_Emprestimos"), parcelas: c.tabela("tbl_EmprestimoParcelas").map((p) => ({...p, Data_Vencimento: EM.iso(p.Data_Vencimento)})), pagamentos: c.tabela("tbl_EmprestimoPagamentos").map((g) => ({...g, Data: EM.iso(g.Data)})), hoje: h});
+      const oficiais = empresasBase().map((e) => String(e.Nome_Empresa)), m = new Map();
+      for (const x of EM.futuras(lista, {desde: h})) {
+        const emp = O.empresaOficial(x.empresa, oficiais), ym = x.data.slice(0, 7);
+        for (const [linha, v] of [[x.banco + " — capital", x.capital], [x.banco + " — juros e encargos", x.juros]]) {
+          if (!(v > 0)) continue;
+          const k = emp + "|" + linha, o = m.get(k) || {empresa: emp, seccao: "FIN", rubrica: "PRESTAÇÕES BANCÁRIAS", linha, meses: {}, explicacao: "Plano de prestações dos empréstimos de " + x.banco + " (módulo Empréstimos); as prestações em atraso contam no mês corrente."};
+          o.meses[ym] = Math.round(((o.meses[ym] || 0) + v) * 100) / 100; m.set(k, o);
+        }
+      }
+      return [...m.values()];
+    } catch (e) { console.warn("Orçamento: empréstimos", e); return []; }
+  }
   function modeloEmpresa(empresa, {semIntragrupo = false} = {}) {
     const d = dadosBase(), corte = corteActual(), ano = Number(opc.ano);
     const ajustes = O.ajustesDaBase(gravadoDe(empresa, ano), ano);
     (pendentes.get(chavePend(empresa)) || new Map()).forEach((v, k) => ajustes.set(k, v));
-    const mod = O.construir({factos: d.factos, ano, corte, crescimento: Number(opc.crescimento) || 0, ajustes, empresa, fimExtracto: d.fimExtracto, semIntragrupo, mesesBase: O.mesesBase(d.cobertura, Number(opc.minConc) || 0)});
+    const mod = O.construir({factos: d.factos, ano, corte, crescimento: Number(opc.crescimento) || 0, ajustes, empresa, fimExtracto: d.fimExtracto, semIntragrupo, mesesBase: O.mesesBase(d.cobertura, Number(opc.minConc) || 0), contratos: contratosEmprestimos()});
     const est = estadoGravado(empresa, ano), gravado = gravadoDe(empresa, ano);
     if (gravado.length) {
       const porId = new Map(mod.linhas.map((l) => [l.id, l]));
