@@ -30,3 +30,10 @@ test("aprovado bloqueia até reabrir com motivo; valida linhas", () => {
   assert.equal(gravar(w, {linhas: [linha("SIR", "2026-01", 1)]}).codigo, "VALIDACAO");
   assert.equal(gravar(w, {linhas: [linha("Metrobus", "2027-01", 1)]}).codigo, "VALIDACAO");
 });
+
+test("o fluxo só deixa passar base.*: base.orcamento grava como orcamento.gravar", () => {
+  const w = base();
+  const r = chamar(w, {operacao: "base.orcamento", id_pedido: "A1", empresa: "SIR", ano: 2027, utilizador: "ana@sir", linhas: [linha("SIR", "2027-01", 10)]});
+  assert.equal(r.sucesso, true, r.mensagem);
+  assert.equal(w.ler("tbl_Orcamento").length, 1);
+});

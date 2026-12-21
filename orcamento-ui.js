@@ -227,7 +227,7 @@
     st.textContent = "A gravar " + linhas.length + " valores…";
     for (const b of [$("orc-gravar"), $("orc-aprovar")]) b.disabled = true;
     try {
-      await ctx().escrever({operacao: "orcamento.gravar", id_pedido: crypto.randomUUID(), empresa: mod.empresa, ano: mod.ano, estado, linhas, reabrir: est?.estado === "Aprovado", motivo});
+      await ctx().escrever({operacao: "base.orcamento", id_pedido: crypto.randomUUID(), empresa: mod.empresa, ano: mod.ano, estado, linhas, reabrir: est?.estado === "Aprovado", motivo});
       pendentes.delete(chavePend(mod.empresa));
       st.textContent = "Orçamento " + mod.ano + " da " + mod.empresa + " gravado (" + estado + "). A actualizar…";
       cache = null; try { await ctx().recarregarBase(); } catch { /* a página volta a ler ao actualizar */ }

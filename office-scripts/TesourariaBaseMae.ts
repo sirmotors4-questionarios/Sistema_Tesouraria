@@ -57,6 +57,9 @@
  *                       (Tipo «Agrupado (mapa)», nº DES-AAAA-NNNN atribuído aqui) e tbl_DespachoLinhas. Não altera
  *                       Lançamentos (cada despesa mantém o seu nº). Despachos já criados (ID_Despacho) são ignorados.
  *
+ *  fundo.gravar     — fundos de maneio (Lançamentos «ID Fundo» / «Estado Fundo»; controlo em tbl_FundosCiclos e
+ *                       tbl_FundosDocumentos): ver a função fundo().
+ *
  * Cria as tabelas na primeira utilização (folhas BM_*). Valida tudo antes de escrever; não apaga facturas nem recibos.
  * Exclusão mútua: o Power Automate não permite limitar a simultaneidade de um fluxo com resposta HTTP síncrona, por isso
  * as operações que gravam reservam o livro (folha BM_Controlo, A2:C2). Se outra gravação estiver em curso devolvem
@@ -97,6 +100,13 @@ const TABELAS: Record<string, { folha: string; chave: string; colunas: string[] 
     "ID_Despesa", "Nr_Despacho", "Data_Saida", "Origem_Saida", "ID_Movimento", "Notas", "Data_Importacao"] },
   tbl_Orcamento: { folha: "BM_Orcamento", chave: "ID_Orcamento", colunas: ["ID_Orcamento", "Empresa", "Ano", "Mes", "Seccao", "Rubrica", "Linha", "Valor", "Valor_Sugerido", "Metodo", "Motivo",
     "Versao", "Estado", "Utilizador", "Data_Actualizacao"] },
+  // Fundos de maneio (como no formulário Despachos → Fundo): o fundo vive em Lançamentos («ID Fundo» FND-<Gestor>-NNNN e
+  // «Estado Fundo» Aberto/Fechado). Estas tabelas guardam só o controlo do Sistema Central: prestação de contas,
+  // verificação, override de reposição (tbl_FundosCiclos) e a validação do documento de cada despesa (tbl_FundosDocumentos).
+  tbl_FundosCiclos: { folha: "BM_FundosCiclos", chave: "ID_Fundo", colunas: ["ID_Fundo", "ID_Despesa_Entrega", "Empresa", "Gestor", "Valor_Atribuido", "Data_Entrega",
+    "Data_Prestacao_Contas", "Data_Verificacao", "Verificado_Por", "Valor_Minimo", "Override_Reposicao", "Motivo_Override_Reposicao", "Autorizado_Por",
+    "Nr_Requisicao_Reposicao", "Data_Fecho", "Fechado_Por", "Observacoes", "Utilizador", "Data_Actualizacao"] },
+  tbl_FundosDocumentos: { folha: "BM_FundosDocumentos", chave: "ID_Linha", colunas: ["ID_Linha", "ID_Fundo", "ID_Despesa", "Documento", "Documento_OK", "Observacao", "Utilizador", "Data_Actualizacao"] },
   tbl_SaldosMapa: { folha: "BM_SaldosMapa", chave: "ID_Saldo", colunas: ["ID_Saldo", "Data", "Conta_Mapa", "ID_Conta", "Saldo_Inicial", "Saidas", "Remanescente", "Nota", "Linha", "Data_Importacao"] },
   tbl_ConciliacaoBancaria: { folha: "BM_Conciliacao", chave: "ID_Conciliacao", colunas: ["ID_Conciliacao", "ID_Movimento", "Tipo_Documento", "ID_Documento", "Documento", "Valor", "Data_Banco", "Valor_Banco", "Descritivo_Banco", "Conta", "Pontos", "Motivos", "Metodo", "Utilizador", "Data_Importacao", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Valor_Salario_RH"] },
 };
@@ -108,19 +118,22 @@ const TEXTO = ["ID_Documento", "ID_Recibo", "ID_Liquidacao", "ID_Importacao", "I
   "ID_Despacho", "Nr_Despacho", "Descricao", "Empresas", "Aprovado_Por", "Observacoes", "ID_Linha", "ID_Despesa", "Nr", "Requisicao", "Fornecedor",
   "Tipo_Custo", "Estado_Linha", "Nr_Conta", "Meio_Pagamento", "ID_Pagamento", "Referencia_Transaccao", "Estado_Pagamento", "Chave",
   "ID_Mapa", "Conta_Mapa", "Situacao", "Origem_Saida", "Notas", "ID_Saldo", "Nota", "ID_Confirmador", "Comprovativo_URL", "ID_Responsavel",
-  "ID_Orcamento", "Mes", "Seccao", "Rubrica", "Linha", "Versao"];
+  "ID_Orcamento", "Mes", "Seccao", "Rubrica", "Linha", "Versao",
+  "ID_Fundo", "ID_Despesa_Entrega", "Gestor", "Verificado_Por", "Override_Reposicao", "Motivo_Override_Reposicao", "Autorizado_Por", "Nr_Requisicao_Reposicao",
+  "Fechado_Por", "Documento_OK", "Observacao"];
 const DATAS = ["Data", "Data_Vencimento", "Data_Banco", "De", "Ate", "Data_Movimento", "Data_Valor",
-  "Data_Despacho", "Data_Envio", "Data_Aprovacao", "Data_Finalizacao", "Data_Desembolso", "Data_Saida", "Data_Pagamento", "Data_Confirmacao"];
+  "Data_Despacho", "Data_Envio", "Data_Aprovacao", "Data_Finalizacao", "Data_Desembolso", "Data_Saida", "Data_Pagamento", "Data_Confirmacao",
+  "Data_Entrega", "Data_Prestacao_Contas", "Data_Verificacao", "Data_Fecho"];
 const DATA_HORA = ["Data_Importacao", "Data_Criacao", "Data_Actualizacao", "Data_Registo"];
 const NUMEROS = ["Numero", "Total", "Valor", "Linhas_Ficheiro", "Novos", "Alterados", "Iguais", "Rejeitados",
   "Movimentos_Ficheiro", "Ja_Existentes", "Saldo_Inicial", "Saldo_Final", "Debito", "Credito", "Saldo", "Valor_Banco", "Pontos",
   "Total_Mercadoria", "Total_IVA", "Total_Desconto", "Total_Outros", "Impostos", "Sinal", "Valor_Desconto", "Valor_Salario_RH",
-  "Total_Aprovado", "N_Linhas", "Ordem", "Valor_Pagamento", "Linha", "Saidas", "Remanescente", "Ano", "Valor_Sugerido"];
+  "Total_Aprovado", "N_Linhas", "Ordem", "Valor_Pagamento", "Linha", "Saidas", "Remanescente", "Ano", "Valor_Sugerido", "Valor_Minimo", "Valor_Atribuido"];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const digitos = (v: unknown) => texto(v).replace(/\D/g, "").replace(/^0+/, "");
 const cent = (v: unknown) => Math.round(Number(v) * 100);
 const LIMITE = 1500, LIMITE_MOV = 2500, RESERVA_MS = 150000;
-const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico", "base.registar_saida", "base.regularizar", "banco.fechar_periodo", "orcamento.gravar"];
+const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico", "base.registar_saida", "base.regularizar", "banco.fechar_periodo", "orcamento.gravar", "fundo.gravar"];
 
 function texto(v: unknown): string { return v === null || v === undefined ? "" : String(v).trim(); }
 // "aaaa-mm-dd" (ou data-hora ISO) → número de série do Excel; outros valores ficam como vêm.
@@ -165,6 +178,9 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     }
   } catch { return fim("PEDIDO_INVALIDO", "O pedido não é JSON válido (recebido: «" + texto(pedido).slice(0, 60) + "»)." + DICA); }
   r.operacao = texto(p.operacao);
+  // O fluxo TES_BASE_MAE só deixa passar «base.*» e «banco.*»: o orçamento e os fundos chegam como base.orcamento / base.fundo
+  if (r.operacao === "base.orcamento") r.operacao = "orcamento.gravar";
+  if (r.operacao === "base.fundo") r.operacao = "fundo.gravar";
   if (!r.operacao) return fim("PEDIDO_SEM_OPERACAO", "O pedido chegou sem «operacao» (recebido: «" + texto(pedido).slice(0, 80) + "»)." + DICA);
   // Período fechado: nenhuma conciliação nem anulação mexe em movimentos de uma conta/mês fechados (banco.fechar_periodo)
   if (["banco.conciliar", "banco.conciliar_salarios", "banco.conciliar_salarios_individuais", "banco.desfazer"].indexOf(r.operacao) >= 0) {
@@ -629,6 +645,12 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     r.sucesso = true; r.novos = linhas.length; r.estado = estado;
     return fim("OK", "Orçamento " + ano + " da " + empresa + " gravado (" + estado + ", " + linhas.length + " linhas).");
   }
+  if (r.operacao === "fundo.gravar") {
+    const res = fundo(workbook, p, r);
+    if (res.codigo !== "OK") return fim(res.codigo, res.mensagem);
+    r.sucesso = true;
+    return fim("OK", res.mensagem);
+  }
   if (r.operacao === "base.regularizar") {
     const res = regularizar(workbook, p, r);
     if (res.codigo !== "OK") return fim(res.codigo, res.mensagem);
@@ -663,6 +685,12 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     const agora = new Date().toISOString(), regs: Registo[] = [];
     for (const d of defs) {
       const k = texto(d?.Chave), v = texto(d?.Valor);
+      if (k === "Fundo_Tolerancia_MZN") {
+        if (!/^\d+(\.\d{1,2})?$/.test(v)) { r.erros.push("Fundo_Tolerancia_MZN deve ser um valor ≥ 0"); continue; }
+        regs.push({ Chave: k, Valor: v, Tipo_Dado: "Número", Descricao: "Valor por justificar tolerado para um fundo de maneio ser apto a reposição (MZN)", Categoria: "Fundos de Maneio",
+          Editavel: true, Data_Actualizacao: agora, ID_Responsavel: texto(p.utilizador) });
+        continue;
+      }
       if (k.indexOf("Cor_Empresa:") !== 0 || k.length > 80 || !/^#[0-9a-fA-F]{6}$/.test(v)) { r.erros.push("definição não permitida: " + k.slice(0, 40)); continue; }
       regs.push({ Chave: k, Valor: v.toLowerCase(), Tipo_Dado: "Cor", Descricao: "Cor da empresa " + k.slice(12) + " nos despachos", Categoria: "Despachos",
         Editavel: true, Data_Actualizacao: agora, ID_Responsavel: texto(p.utilizador) });
@@ -679,7 +707,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
 // ---------- Reserva do livro (exclusão mútua entre execuções simultâneas) ----------
 // Uma leitura e uma escrita. Devolve o intervalo da reserva (para libertar no fim) ou a mensagem «em uso».
 // ---------- Registo de auditoria (tbl_log, folha Log) e fecho de períodos da conciliação ----------
-const LOG_TABELAS = ["Fecho_Conciliacao", "tbl_ConciliacaoBancaria", "tbl_Orcamento"];
+const LOG_TABELAS = ["Fecho_Conciliacao", "tbl_ConciliacaoBancaria", "tbl_Orcamento", "tbl_FundosCiclos", "tbl_FundosDocumentos", "Lançamentos"];
 interface EntradaLog { tabela: string; chave: string; campo: string; anterior: string; novo: string; operacao: string; motivo: string; resultado: string; utilizador: string }
 // Acrescenta linhas ao tbl_log existente (nunca o cria: é a tabela de registo do livro). Devolve false se não existir.
 function registarLog(workbook: ExcelScript.Workbook, entradas: EntradaLog[]): boolean {
@@ -850,6 +878,193 @@ function upsert(workbook: ExcelScript.Workbook, nome: string, registos: Registo[
   }
   acrescentar(tab, novos);
   return { novos: novos.length, alterados: alterar.size, erro: "" };
+}
+
+
+// ---------- Fundos de maneio ----------
+// Como o formulário Despachos → Fundo: um fundo nasce de um lançamento da categoria «Fundo Maneio» já pago (a entrega ao
+// gestor, «Requisitado Por»); as despesas do fundo são lançamentos pendentes, sem requisição de despacho, que ficam com o
+// mesmo «ID Fundo» (FND-<primeiro nome do gestor>-NNNN) e «Estado Fundo» Aberto. Fechar põe Estado Fundo Fechado e Status
+// Pago em todas as linhas do fundo. Em Lançamentos só se escrevem os valores de «ID Fundo», «Estado Fundo» e «Status».
+// Do Sistema Central vem o controlo (tbl_FundosCiclos, tbl_FundosDocumentos): só se fecha um fundo apto (prestação de
+// contas, verificação, todas as despesas com documento válido, nada por justificar acima da tolerância) ou com override
+// (motivo + quem autorizou). Accões («accao»): gravar, documentos, controlo, fechar. Tudo fica no tbl_log.
+function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codigo: string; mensagem: string } {
+  const accao = texto(p.accao), utilizador = texto(p.utilizador), quando = new Date(Date.now() + 2 * 3600000).toISOString().slice(0, 16);
+  const erro = (codigo: string, mensagem: string) => ({ codigo, mensagem });
+  const log: EntradaLog[] = [];
+  const lg = (tabela: string, chave: string, campo: string, anterior: string, novo: string, operacao: string, motivo = "", resultado = "") =>
+    log.push({ tabela, chave, campo, anterior: anterior.slice(0, 250), novo: novo.slice(0, 250), operacao, motivo, resultado, utilizador });
+  const SIM = (v: unknown) => /^sim$/i.test(texto(v));
+  const norm = (v: unknown) => texto(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ");
+  const ehFundo = (cat: unknown) => /^fundo( de)? maneio/.test(norm(cat));
+  const tl = abrir(workbook, "Lançamentos", false);
+  if (typeof tl === "string" || !tl) return erro("ESTRUTURA", tl ? String(tl) : "A tabela Lançamentos não existe no livro.");
+  for (const c of ["ID_Despesa", "Categoria", "Status", "ID Fundo", "Estado Fundo"]) if (tl.cab.indexOf(c) < 0) return erro("ESTRUTURA", "Lançamentos sem a coluna «" + c + "».");
+  const L = { id: coluna(tl, "ID_Despesa"), cat: coluna(tl, "Categoria"), sta: coluna(tl, "Status"), fundo: coluna(tl, "ID Fundo"), est: coluna(tl, "Estado Fundo"),
+    req: coluna(tl, "Requisitado Por"), val: coluna(tl, "Valor"), emp: coluna(tl, "Empresa"), des: coluna(tl, "Nr de Despacho"), data: datasIso(tl, "Data") };
+  const linhaDe = new Map<string, number>(); L.id.forEach((k, i) => { if (k && !linhaDe.has(k)) linhaDe.set(k, i); });
+  const doFundo = (id: string) => L.fundo.map((f, i) => (f === id ? i : -1)).filter((i) => i >= 0);
+  const mudar = new Map<string, Registo>();
+  const escrever = () => { if (mudar.size) { const lin = new Map<string, number>(); mudar.forEach((_, k) => lin.set(k, linhaDe.get(k) as number)); escreverDespesas(tl, lin, mudar); } };
+  const tc = abrir(workbook, "tbl_FundosCiclos", true);
+  if (typeof tc === "string" || !tc) return erro("ESTRUTURA", String(tc));
+  const ciclos = corpo(tc).map((l) => objecto(tc.cab, l)), cicloI = new Map<string, number>();
+  ciclos.forEach((c, i) => cicloI.set(texto(c.ID_Fundo), i));
+  const td = abrir(workbook, "tbl_FundosDocumentos", true);
+  if (typeof td === "string" || !td) return erro("ESTRUTURA", String(td));
+  const docs = corpo(td).map((l) => objecto(td.cab, l));
+
+  if (accao === "gravar") {
+    let id = texto(p.id_fundo);
+    const lista = ((Array.isArray(p.despesas) ? p.despesas : []) as unknown[]).map((x) => texto(x)).filter((x) => x);
+    if (new Set(lista).size !== lista.length) return erro("VALIDACAO", "Há despesas repetidas na lista.");
+    let iEnt: number;
+    if (id) {
+      const ls = doFundo(id);
+      if (!ls.length) return erro("VALIDACAO", "O fundo " + id + " não existe em Lançamentos.");
+      if (ls.some((i) => norm(L.est[i]) === "fechado")) return erro("VALIDACAO", "O fundo " + id + " está fechado.");
+      const ents = ls.filter((i) => ehFundo(L.cat[i]));
+      if (ents.length !== 1) return erro("VALIDACAO", "O fundo " + id + " deve ter exactamente um lançamento «Fundo Maneio» (a entrega); tem " + ents.length + ".");
+      iEnt = ents[0];
+    } else {
+      const ent = texto(p.entrega), i = linhaDe.get(ent);
+      if (i === undefined) return erro("VALIDACAO", "Indique a entrega: o lançamento «Fundo Maneio» pago ao gestor.");
+      if (!ehFundo(L.cat[i])) return erro("VALIDACAO", "A entrega tem de ser um lançamento da categoria «Fundo Maneio».");
+      if (L.sta[i] !== "Pago") return erro("VALIDACAO", "A entrega ainda não está paga (Status «" + L.sta[i] + "»).");
+      if (L.fundo[i]) return erro("VALIDACAO", "Essa entrega já é o fundo " + L.fundo[i] + ".");
+      const gestor = texto(L.req[i]);
+      if (!gestor) return erro("VALIDACAO", "A entrega não tem gestor («Requisitado Por»). Corrija o lançamento antes de criar o fundo.");
+      const prefixo = "FND-" + gestor.split(" ")[0] + "-";
+      const existentes = L.fundo.concat(ciclos.map((c) => texto(c.ID_Fundo)));
+      const seq = existentes.reduce((m, f) => (f.indexOf(prefixo) === 0 ? Math.max(m, Number(f.slice(prefixo.length)) || 0) : m), 0) + 1;
+      id = prefixo + String(seq).padStart(4, "0");
+      iEnt = i;
+    }
+    const empresa = texto(L.emp[iEnt]);
+    // Despesas: lançamentos que já são deste fundo, ou pendentes sem despacho e sem outro fundo
+    for (const d of lista) {
+      const i = linhaDe.get(d);
+      if (i === undefined) { r.erros.push(d + " não está em Lançamentos"); continue; }
+      if (i === iEnt || ehFundo(L.cat[i])) { r.erros.push(d + " é um lançamento «Fundo Maneio», não uma despesa do fundo"); continue; }
+      if (L.fundo[i] === id) continue;
+      if (L.fundo[i]) { r.erros.push(d + " já pertence ao fundo " + L.fundo[i]); continue; }
+      if (L.sta[i] !== "Pendente") { r.erros.push(d + " não está Pendente (" + L.sta[i] + ")"); continue; }
+      if (L.des[i]) { r.erros.push(d + " já está no despacho " + L.des[i]); continue; }
+    }
+    if (r.erros.length) return erro("VALIDACAO", r.erros.slice(0, 5).join("; ") + (r.erros.length > 5 ? " (e mais " + (r.erros.length - 5) + ")" : ""));
+    const quer = new Set(lista.concat([L.id[iEnt]]));
+    // Retirar do fundo as linhas que já não estão na lista (como o formulário), menos a entrega
+    let saem = 0, entram = 0;
+    doFundo(id).forEach((i) => { if (!quer.has(L.id[i])) { mudar.set(L.id[i], { "ID Fundo": "", "Estado Fundo": "" }); saem++; lg("Lançamentos", L.id[i], "ID Fundo", id, "", "Retirar despesa do fundo de maneio"); } });
+    quer.forEach((d) => { const i = linhaDe.get(d) as number; if (L.fundo[i] === id && L.est[i]) return;
+      mudar.set(d, { "ID Fundo": id, "Estado Fundo": L.est[i] || "Aberto" }); if (i !== iEnt) entram++; lg("Lançamentos", d, "ID Fundo", L.fundo[i], id, i === iEnt ? "Criar fundo de maneio" : "Juntar despesa ao fundo de maneio"); });
+    escrever();
+    const total = lista.reduce((t, d) => t + cent(L.val[linhaDe.get(d) as number]), 0), entregue = cent(L.val[iEnt]);
+    const reg: Registo = { ID_Fundo: id, ID_Despesa_Entrega: L.id[iEnt], Empresa: empresa, Gestor: texto(L.req[iEnt]), Valor_Atribuido: entregue / 100, Data_Entrega: L.data[iEnt], Utilizador: utilizador, Data_Actualizacao: quando };
+    if (!cicloI.has(id)) reg.Override_Reposicao = "Não";
+    const res = upsert(workbook, "tbl_FundosCiclos", [reg]);
+    if (res.erro) return erro("ESTRUTURA", res.erro);
+    registarLog(workbook, log); r.novos = entram; r.alterados = saem; r.estado = id;
+    return erro("OK", "Fundo " + id + " gravado: " + lista.length + " despesa(s), " + total / 100 + " de " + entregue / 100 + " MZN (saldo " + (entregue - total) / 100 + ")" + (saem ? "; " + saem + " retirada(s)" : "") + ".");
+  }
+
+  const id = texto(p.id_fundo), ls = doFundo(id);
+  if (!id || !ls.length) return erro("VALIDACAO", "O fundo " + id + " não existe em Lançamentos.");
+  const fechado = ls.some((i) => norm(L.est[i]) === "fechado");
+  const iEnt = ls.filter((i) => ehFundo(L.cat[i])).sort((a, b) => L.data[a].localeCompare(L.data[b]))[0] ?? ls[0], despesasI = ls.filter((i) => i !== iEnt);
+  const ciclo: Registo = cicloI.has(id) ? ciclos[cicloI.get(id) as number] : {};
+  const docDe = new Map<string, Registo>(); docs.forEach((d) => { if (texto(d.ID_Fundo) === id) docDe.set(texto(d.ID_Despesa), d); });
+
+  if (accao === "documentos") {
+    if (fechado) return erro("VALIDACAO", "O fundo " + id + " está fechado.");
+    const linhas = (Array.isArray(p.linhas) ? p.linhas : []) as Registo[];
+    if (!linhas.length || linhas.length > 200) return erro("VALIDACAO", "Indique entre 1 e 200 despesas.");
+    const doFundoSet = new Set(despesasI.map((i) => L.id[i])), regs: Registo[] = [];
+    for (const l of linhas) {
+      const d = texto(l.ID_Despesa), ok = texto(l.Documento_OK), antes = docDe.get(d) ?? {};
+      if (!doFundoSet.has(d)) { r.erros.push(d + " não é despesa do fundo " + id); continue; }
+      if (ok && ["Sim", "Não"].indexOf(ok) < 0) { r.erros.push(d + ": Documento_OK deve ser Sim ou Não"); continue; }
+      if (ok === "Sim" && !texto(l.Documento)) { r.erros.push(d + ": indique o nº da factura ou recibo"); continue; }
+      if (ok === "Não" && !texto(l.Observacao)) { r.erros.push(d + ": diga porque o documento não é válido"); continue; }
+      const doc = norm(l.Documento);
+      if (doc) { const dup = docs.find((x) => !(texto(x.ID_Fundo) === id && texto(x.ID_Despesa) === d) && norm(x.Documento) === doc && SIM(x.Documento_OK));
+        if (dup) { r.erros.push(d + ": o documento " + texto(l.Documento) + " já justificou a despesa " + texto(dup.ID_Despesa) + " (" + texto(dup.ID_Fundo) + ")"); continue; } }
+      const novo: Registo = { ID_Linha: id + "|" + d, ID_Fundo: id, ID_Despesa: d, Documento: texto(l.Documento), Documento_OK: ok, Observacao: texto(l.Observacao), Utilizador: utilizador, Data_Actualizacao: quando };
+      if (texto(antes.Documento) === novo.Documento && texto(antes.Documento_OK) === ok && texto(antes.Observacao) === novo.Observacao) continue;
+      regs.push(novo);
+      lg("tbl_FundosDocumentos", id + "|" + d, "Documento_OK", texto(antes.Documento) + " " + texto(antes.Documento_OK), novo.Documento + " " + ok, "Validar documento de fundo de maneio", texto(l.Observacao));
+    }
+    if (r.erros.length) return erro("VALIDACAO", r.erros.slice(0, 5).join("; "));
+    if (!regs.length) return erro("OK", "Nada mudou.");
+    const res = upsert(workbook, "tbl_FundosDocumentos", regs);
+    if (res.erro) return erro("ESTRUTURA", res.erro);
+    registarLog(workbook, log); r.novos = res.novos; r.alterados = res.alterados;
+    return erro("OK", regs.length + " documento(s) gravado(s) no fundo " + id + ".");
+  }
+
+  // Apto (fórmula do Sistema Central): verificado, despesas todas com documento válido, por justificar ≤ tolerância
+  const aptidao = (c: Registo) => {
+    const entregue = cent(L.val[iEnt]), justificado = despesasI.filter((i) => SIM(docDe.get(L.id[i])?.Documento_OK)).reduce((t, i) => t + cent(L.val[i]), 0);
+    const semDoc = despesasI.filter((i) => !SIM(docDe.get(L.id[i])?.Documento_OK)).length, falta = entregue - justificado, tol = cent(toleranciaFundo(workbook));
+    const motivo = !texto(c.Data_Prestacao_Contas) ? "falta a prestação de contas" : !texto(c.Data_Verificacao) ? "falta a verificação da Tesouraria" : semDoc ? semDoc + " despesa(s) sem documento válido" : falta > tol ? "faltam justificar " + falta / 100 + " MZN" : "";
+    return { apto: !motivo, motivo, override: SIM(c.Override_Reposicao) && texto(c.Motivo_Override_Reposicao).length >= 5 && !!texto(c.Autorizado_Por) };
+  };
+
+  if (accao === "controlo") {
+    const d = (p.dados ?? {}) as Registo;
+    const PERMITIDOS = ["Data_Prestacao_Contas", "Data_Verificacao", "Verificado_Por", "Valor_Minimo", "Override_Reposicao", "Motivo_Override_Reposicao", "Autorizado_Por", "Nr_Requisicao_Reposicao", "Observacoes"];
+    const fora = Object.keys(d).filter((c) => PERMITIDOS.indexOf(c) < 0);
+    if (fora.length) return erro("VALIDACAO", "Campo não editável: " + fora.join(", ") + ".");
+    if (fechado && Object.keys(d).some((c) => c !== "Observacoes" && c !== "Nr_Requisicao_Reposicao")) return erro("VALIDACAO", "O fundo " + id + " está fechado.");
+    const depois: Registo = { ...ciclo, ...d };
+    for (const c of ["Data_Prestacao_Contas", "Data_Verificacao"]) if (texto(d[c]) && !isoData(d[c])) return erro("VALIDACAO", c + ": data inválida.");
+    if (texto(depois.Data_Verificacao) && !texto(depois.Data_Prestacao_Contas)) return erro("VALIDACAO", "Registe primeiro a data da prestação de contas.");
+    if (texto(depois.Data_Prestacao_Contas) && L.data[iEnt] && isoData(depois.Data_Prestacao_Contas) < L.data[iEnt]) return erro("VALIDACAO", "A prestação de contas não pode ser anterior à entrega.");
+    if (texto(depois.Data_Verificacao) && isoData(depois.Data_Verificacao) < isoData(depois.Data_Prestacao_Contas)) return erro("VALIDACAO", "A verificação não pode ser anterior à prestação de contas.");
+    if (texto(d.Data_Verificacao) && !texto(depois.Verificado_Por)) return erro("VALIDACAO", "Indique quem verificou.");
+    if (texto(d.Override_Reposicao) && ["Sim", "Não"].indexOf(texto(d.Override_Reposicao)) < 0) return erro("VALIDACAO", "Override_Reposicao deve ser Sim ou Não.");
+    if (SIM(depois.Override_Reposicao) && (texto(depois.Motivo_Override_Reposicao).length < 5 || !texto(depois.Autorizado_Por))) return erro("VALIDACAO", "O override exige motivo e quem autorizou.");
+    if (texto(d.Valor_Minimo) && !(Number(d.Valor_Minimo) >= 0)) return erro("VALIDACAO", "Valor mínimo inválido.");
+    const reg: Registo = { ID_Fundo: id, Utilizador: utilizador, Data_Actualizacao: quando };
+    let n = 0;
+    for (const c of Object.keys(d)) {
+      const ehData = DATAS.indexOf(c) >= 0, novo = ehData ? isoData(d[c]) : texto(d[c]), antes = ehData ? isoData(ciclo[c]) : texto(ciclo[c]);
+      if (novo === antes) continue;
+      reg[c] = novo; n++;
+      lg("tbl_FundosCiclos", id, c, antes, novo, c === "Override_Reposicao" ? "Override de reposição do fundo" : "Controlo do fundo de maneio", c === "Override_Reposicao" ? texto(depois.Motivo_Override_Reposicao) : "");
+    }
+    if (!n) return erro("OK", "Nada mudou.");
+    if (!cicloI.has(id)) Object.assign(reg, { ID_Despesa_Entrega: L.id[iEnt], Empresa: texto(L.emp[iEnt]), Gestor: texto(L.req[iEnt]), Valor_Atribuido: cent(L.val[iEnt]) / 100, Data_Entrega: L.data[iEnt] });
+    const res = upsert(workbook, "tbl_FundosCiclos", [reg]);
+    if (res.erro) return erro("ESTRUTURA", res.erro);
+    registarLog(workbook, log); r.alterados = 1;
+    return erro("OK", "Fundo " + id + " actualizado.");
+  }
+
+  if (accao === "fechar") {
+    if (fechado) return erro("OK", "O fundo " + id + " já estava fechado.");
+    const a = aptidao(ciclo);
+    if (!a.apto && !a.override) return erro("VALIDACAO", "O fundo " + id + " não está apto para fechar (" + a.motivo + "). Conclua-o ou registe um override com motivo e quem autorizou.");
+    ls.forEach((i) => { mudar.set(L.id[i], { "Estado Fundo": "Fechado", Status: "Pago" }); });
+    ls.forEach((i) => lg("Lançamentos", L.id[i], "Estado Fundo", L.est[i] + " / " + L.sta[i], "Fechado / Pago", "Fechar fundo de maneio", a.apto ? "" : "override: " + texto(ciclo.Motivo_Override_Reposicao)));
+    escrever();
+    const reg: Registo = { ID_Fundo: id, Data_Fecho: quando.slice(0, 10), Fechado_Por: utilizador, Utilizador: utilizador, Data_Actualizacao: quando };
+    if (texto(p.nr_requisicao_reposicao)) reg.Nr_Requisicao_Reposicao = texto(p.nr_requisicao_reposicao);
+    if (!cicloI.has(id)) Object.assign(reg, { ID_Despesa_Entrega: L.id[iEnt], Empresa: texto(L.emp[iEnt]), Gestor: texto(L.req[iEnt]), Valor_Atribuido: cent(L.val[iEnt]) / 100, Data_Entrega: L.data[iEnt], Override_Reposicao: "Não" });
+    const res = upsert(workbook, "tbl_FundosCiclos", [reg]);
+    if (res.erro) return erro("ESTRUTURA", res.erro);
+    registarLog(workbook, log); r.alterados = ls.length; r.estado = "Fechado";
+    return erro("OK", "Fundo " + id + " fechado" + (a.apto ? "" : " por override") + " (" + ls.length + " lançamento(s) com Status Pago).");
+  }
+  return erro("PEDIDO_INVALIDO", "accao deve ser gravar, documentos, controlo ou fechar.");
+}
+// Tolerância (MZN) para um fundo ser apto: tblConfiguracoes «Fundo_Tolerancia_MZN»; zero por omissão.
+function toleranciaFundo(workbook: ExcelScript.Workbook): number {
+  const t = abrir(workbook, "tblConfiguracoes", false);
+  if (!t || typeof t === "string") return 0;
+  const i = coluna(t, "Chave").indexOf("Fundo_Tolerancia_MZN");
+  return i < 0 ? 0 : Math.max(0, Number(coluna(t, "Valor")[i]) || 0);
 }
 
 // ---------- Despachos agrupados ----------
