@@ -709,3 +709,4 @@ body.tes-a-carregar{overflow:hidden}
 .orc-aj>label input[type="radio"]{width:auto;margin:0}
 .orc-aj .orc-aj-meses label{display:flex;flex-direction:column}
 .orc-aj .orc-aj-motivo{display:flex!important;flex-direction:column!important;align-items:stretch}
+.orc-metodo.m-conferência{background:#fee2e2;color:#991b1b}.orc-metodo.m-aplanear{background:#fef9c3;color:#854d0e}

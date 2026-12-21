@@ -97,6 +97,9 @@
   function classificarMovimento(m, ehEncargo) {
     const t = chave(m.descricao), v = num(m.valor);
     if (v < 0 && ehEncargo) return {seccao: "FSE", rubrica: "OUTROS FSE", linha: "Encargos bancários"};
+    if (v < 0 && /bulk payment|pagto\.? massa|salari|ordenado/.test(t)) return {seccao: "PES", rubrica: "SALÁRIOS E IMPOSTOS RELACIONADOS", linha: "Salários Líquidos"};
+    if (v < 0 && /\binss\b|seguranca social/.test(t)) return {seccao: "PES", rubrica: "SALÁRIOS E IMPOSTOS RELACIONADOS", linha: "Segurança Social"};
+    if (v < 0 && /e-?tributac|imposto|\biva\b|\birps\b|\birpc\b|autoridade tributaria|\bat\b/.test(t)) return {seccao: "IMP", rubrica: "IMPOSTOS E TAXAS", linha: /\birps\b/.test(t) ? "IRPS" : /\biva\b/.test(t) ? "IVA" : "Impostos pagos no banco"};
     if (v < 0 && /prestac|amortiz|emprestimo|juros? (de|do) (credito|emprestimo)|pagamento credito|transferencia pagamento credito/.test(t)) return {seccao: "FIN", rubrica: "PRESTAÇÕES BANCÁRIAS", linha: texto(m.banco) || "Prestações bancárias"};
     return null;
   }
@@ -138,16 +141,69 @@
         classificarEntrada({tipoReceita: "", fonte: "", sector: "", empresa: r.Empresa, cliente: r.Cliente}));
     }
     const conc = new Set((conciliacoes || []).map((c) => texto(c.ID_Movimento)));
+    // Movimentos conciliados com salários do RH: o documento é a folha (não há saída na Tesouraria) — conta o banco
+    const salarial = new Set((conciliacoes || []).filter((c) => chave(c.Tipo_Documento) === "salario").map((c) => texto(c.ID_Movimento)));
+    // Saídas registadas por conta e valor, para não contar o mesmo débito duas vezes (registado mas ainda não conciliado)
+    const registadas = new Map();
+    for (const p of pagamentos) { if (anulado(p.Estado_Pagamento)) continue; const k = texto(p.ID_Conta) + "|" + Math.round(Math.abs(num(p.Valor_Pagamento)) * 100); (registadas.get(k) || registadas.set(k, []).get(k)).push(iso(p.Data_Pagamento)); }
+    const jaRegistado = (conta, v, d) => (registadas.get(conta + "|" + Math.round(Math.abs(v) * 100)) || []).some((x) => x && Math.abs(Date.parse(x) - Date.parse(d)) <= 7 * 86400000);
     const empConta = new Map();
     for (const c of contas || []) empConta.set(texto(c.ID_Conta), empresaOficial(nomeEmp.get(texto(c.ID_Empresa)) || "", oficiais));
     for (const m of movimentos) {
-      const id = texto(m.ID_Movimento); if (!id || conc.has(id)) continue;
+      const id = texto(m.ID_Movimento); if (!id || (conc.has(id) && !salarial.has(id))) continue;
       const d = iso(m.Data_Movimento), v = num(m.Valor); if (!d || !v) continue;
       const mv = {descricao: texto(m.Descricao), valor: v, banco: texto(m.Banco)};
-      const cls = classificarMovimento(mv, ehEncargo(mv)); if (!cls) continue;
-      out.push({empresa: empConta.get(texto(m.ID_Conta)) || "Sem empresa", data: d, ym: d.slice(0, 7), valor: r2(Math.abs(v)), fonte: "Extracto bancário", regularidade: "", tipoCusto: "", ref: id, contraparte: texto(m.Descricao), ...cls});
+      const cls = salarial.has(id) && v < 0 ? {seccao: "PES", rubrica: "SALÁRIOS E IMPOSTOS RELACIONADOS", linha: "Salários Líquidos"} : classificarMovimento(mv, ehEncargo(mv));
+      if (!cls || (!salarial.has(id) && jaRegistado(texto(m.ID_Conta), v, d))) continue;
+      out.push({empresa: empConta.get(texto(m.ID_Conta)) || "Sem empresa", data: d, ym: d.slice(0, 7), valor: r2(Math.abs(v)), fonte: "Extracto bancário", regularidade: "", tipoCusto: "", ref: id, conta: texto(m.ID_Conta), contraparte: texto(m.Descricao), ...cls});
     }
-    return {factos: out, excluidos};
+    // ---- Conferência com o extracto: o que o banco mostra e a Tesouraria não registou ----
+    // Por conta e mês com extracto completo: débitos do banco (sem transferências entre contas do Grupo) − saídas
+    // registadas nessa conta (tblPagamentos, todas, incl. fundo de maneio) − débitos próprios do banco já contados.
+    // A diferença positiva entra como linha própria, para o realizado espelhar o banco. Créditos: o mesmo por empresa.
+    const lacunas = [];
+    {
+      const mv = (movimentos || []).map((m) => ({id: texto(m.ID_Movimento), conta: texto(m.ID_Conta), d: iso(m.Data_Movimento), v: num(m.Valor)})).filter((m) => m.conta && m.d && m.v);
+      // Transferências internas: débito numa conta do Grupo e crédito do mesmo valor noutra conta do Grupo (±2 dias)
+      const creditos = new Map(); mv.filter((m) => m.v > 0).forEach((m) => { const k = Math.round(m.v * 100); (creditos.get(k) || creditos.set(k, []).get(k)).push(m); });
+      const interno = new Set();
+      for (const m of mv.filter((x) => x.v < 0)) {
+        const par = (creditos.get(Math.round(-m.v * 100)) || []).find((c) => !interno.has(c.id) && c.conta !== m.conta && Math.abs(Date.parse(c.d) - Date.parse(m.d)) <= 2 * 86400000);
+        if (par) { interno.add(m.id); interno.add(par.id); }
+      }
+      // Meses completos por conta: com movimentos e não o último mês parcial (último movimento antes do dia 25)
+      const ultimo = new Map(); mv.forEach((m) => { if (!ultimo.has(m.conta) || m.d > ultimo.get(m.conta)) ultimo.set(m.conta, m.d); });
+      const completo = (conta, ym) => { const u = ultimo.get(conta) || ""; return ym < u.slice(0, 7) || (ym === u.slice(0, 7) && Number(u.slice(8, 10)) >= 25); };
+      const soma = new Map(), add = (k, campo, v) => { const o = soma.get(k) || {deb: 0, cred: 0, regDeb: 0, regCred: 0, internoDeb: 0, internoCred: 0}; o[campo] += v; soma.set(k, o); };
+      for (const m of mv) { const ym = m.d.slice(0, 7); if (!completo(m.conta, ym)) continue; const k = m.conta + "|" + ym; if (interno.has(m.id)) add(k, m.v < 0 ? "internoDeb" : "internoCred", Math.abs(m.v)); else add(k, m.v < 0 ? "deb" : "cred", Math.abs(m.v)); }
+      for (const p of pagamentos) { if (anulado(p.Estado_Pagamento)) continue; const d = iso(p.Data_Pagamento), c = texto(p.ID_Conta); if (d && c && soma.has(c + "|" + d.slice(0, 7))) add(c + "|" + d.slice(0, 7), "regDeb", Math.abs(num(p.Valor_Pagamento))); }
+      for (const f of out) if (f.fonte === "Extracto bancário" && f.conta && soma.has(f.conta + "|" + f.ym)) add(f.conta + "|" + f.ym, "regDeb", f.valor);
+      // Créditos: recebimentos da empresa da conta no mês (muitos recebimentos não indicam a conta)
+      const recEmp = new Map(); for (const f of out) if (f.seccao === "REC") recEmp.set(f.empresa + "|" + f.ym, (recEmp.get(f.empresa + "|" + f.ym) || 0) + f.valor);
+      const credEmp = new Map(), transporte = new Map();
+      // Por ordem cronológica: o que foi registado a mais num mês (saída registada antes de o banco a debitar) abate
+      // à diferença dos meses seguintes da mesma conta — diferenças de calendário não são despesas a mais.
+      [...soma.keys()].sort((a, b) => a.split("|")[1].localeCompare(b.split("|")[1])).forEach((k) => {
+        const o = soma.get(k);
+        const [conta, ym] = k.split("|"), e = empConta.get(conta) || "Sem empresa";
+        let liq = o.deb - o.regDeb - (transporte.get(conta) || 0);
+        transporte.set(conta, liq < 0 ? -liq : 0);
+        const gap = r2(Math.max(0, liq));
+        lacunas.push({conta, empresa: e, ym, bancoDebitos: r2(o.deb), registadoDebitos: r2(o.regDeb), interno: r2(o.internoDeb), lacuna: gap});
+        if (gap > Math.max(1000, o.deb * 0.01)) out.push({empresa: e, data: ym + "-28", ym, valor: gap, fonte: "Diferença extracto", regularidade: "", tipoCusto: "", ref: conta, conta, contraparte: "Débitos do banco sem registo",
+          seccao: "FSE", rubrica: "OUTROS FSE", linha: "Saídas do extracto sem registo na Tesouraria", lacuna: true});
+        const ke = e + "|" + ym; credEmp.set(ke, (credEmp.get(ke) || 0) + o.cred);
+      });
+      const transpC = new Map();
+      [...credEmp.keys()].sort((a, b) => a.split("|")[1].localeCompare(b.split("|")[1])).forEach((ke) => { const cred = credEmp.get(ke), [e, ym] = ke.split("|"), reg = recEmp.get(ke) || 0;
+        const liq = cred - reg - (transpC.get(e) || 0); transpC.set(e, liq < 0 ? -liq : 0); const gap = r2(Math.max(0, liq));
+        if (gap > Math.max(1000, cred * 0.01)) out.push({empresa: e, data: ym + "-28", ym, valor: gap, fonte: "Diferença extracto", regularidade: "", tipoCusto: "", ref: e, contraparte: "Créditos do banco sem registo",
+          seccao: "REC", rubrica: "OUTROS SERVIÇOS", linha: "Entradas do extracto sem registo na Tesouraria", lacuna: true}); });
+    }
+    // Intragrupo: fornecedor ou cliente que é uma empresa do Grupo (conta para a empresa; anula-se no consolidado)
+    const doGrupo = (t) => { const k = chave(t); return !!k && oficiais.some((o) => { const ko = chave(o); return ko.length >= 3 && (k === ko || k.startsWith(ko + " ") || (ko === "sir" && /^sir (comercio|motors)/.test(k))); }); };
+    for (const f of out) if (f.contraparte && doGrupo(f.contraparte)) f.intragrupo = true;
+    return {factos: out, excluidos, lacunas};
   }
 
   // ---------- Previsão ----------
@@ -207,7 +263,10 @@
    * corte: último mês fechado (AAAA-MM). Meses até ao corte = realizado; depois = previsão (no ano do orçamento e no
    * resto do ano corrente). ajustes: Map chaveLinha → {meses: {ym: valor}} | {pct}. */
   function chaveLinha(empresa, seccao, rubrica, linha) { return [empresa, seccao, rubrica, linha].join("|"); }
-  function construir({factos: fs = [], ano, corte, crescimento = 0, ajustes = new Map(), empresa = "", fimExtracto = ""} = {}) {
+  function construir({factos: fs = [], ano, corte, crescimento = 0, ajustes = new Map(), empresa = "", fimExtracto = "", mesesConferidos = null, semIntragrupo = false} = {}) {
+    if (semIntragrupo) fs = fs.filter((f) => !f.intragrupo);
+    // Meses em que o extracto foi conferido com os registos (para as linhas «sem registo na Tesouraria»)
+    const conferidos = (mesesConferidos ? [...mesesConferidos] : [...new Set(fs.filter((f) => f.lacuna).map((f) => f.ym))]).filter((m) => m <= corte).sort();
     const primeiro = fs.reduce((m, f) => (!m || f.ym < m ? f.ym : m), "") || corte;
     const historico = mesesEntre(primeiro < somaMes(corte, -35) ? somaMes(corte, -35) : primeiro, corte);
     const mesesAno = mesesEntre(ano + "-01", ano + "-12");
@@ -222,6 +281,7 @@
       if (f.regularidade) l.regs.set(f.regularidade, (l.regs.get(f.regularidade) || 0) + 1);
       if (f.tipoCusto) l.tipos.set(f.tipoCusto, (l.tipos.get(f.tipoCusto) || 0) + 1);
       l.fontes.set(f.fonte, (l.fontes.get(f.fonte) || 0) + 1);
+      (l.valorFonte || (l.valorFonte = new Map())).set(f.fonte, (l.valorFonte.get(f.fonte) || 0) + f.valor);
       if (f.contraparte) l.contrapartes.set(f.contraparte, (l.contrapartes.get(f.contraparte) || 0) + f.valor);
     }
     const dominante = (m) => [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
@@ -234,17 +294,34 @@
       porFonte.forEach((m, fonte) => { const vals = [...m.values()].filter((v) => v > 0), md = mediana(vals); const ok = [...m.keys()].filter((k) => k <= corte && m.get(k) >= md * 0.2).sort(); cobertura[fonte] = ok[ok.length - 1] || corte; });
       if (fimExtracto && cobertura["Extracto bancário"] && fimExtracto < cobertura["Extracto bancário"]) cobertura["Extracto bancário"] = fimExtracto;
     }
-    const histDe = (l) => { const fim = [...l.fontes.keys()].map((f) => cobertura[f] || corte).sort().pop() || corte; return fim < corte ? historico.filter((m) => m <= fim) : historico; };
+    // Linha com várias fontes: acaba na fonte que mais tarde deixa de ter registos, excepto se o extracto pesar ≥ 30%
+    // (ex.: salários pagos em massa no banco) — aí acaba no último extracto, para a falta de extracto não parecer queda.
+    const histDe = (l) => {
+      const fs_ = [...l.fontes.keys()], tot = [...(l.valorFonte || new Map()).values()].reduce((s, v) => s + v, 0);
+      const pesoBanco = tot ? ((l.valorFonte.get("Extracto bancário") || 0) + (l.valorFonte.get("Diferença extracto") || 0)) / tot : 0;
+      const fins = fs_.map((f) => cobertura[f] || corte).sort();
+      const fim = (pesoBanco >= 0.3 ? fins[0] : fins[fins.length - 1]) || corte;
+      return fim < corte ? historico.filter((m) => m <= fim) : historico;
+    };
     const previsoes = new Map(), pontuais = new Map();
     for (const l of linhas.values()) {
-      const p = prever(l.serie, {historico: histDe(l), alvo: prever_, regularidade: dominante(l.regs), tipoCusto: dominante(l.tipos), crescimento});
+      let p;
+      if (l.fontes.size === 1 && l.fontes.has("Diferença extracto")) {
+        // Diferença banco − registos: repete a do último mês conferido (os registos da Tesouraria foram ficando completos;
+        // a diferença antiga não se projecta)
+        const ult = conferidos[conferidos.length - 1], v = ult ? l.serie.get(ult) || 0 : 0, vals = new Map();
+        prever_.forEach((m) => vals.set(m, r2(v)));
+        p = {valores: vals, metodo: "conferência", explicacao: "Diferença entre o extracto e os registos da Tesouraria. Previsto o valor do último mês conferido (" + (ult || "—") + ": " + r2(v).toLocaleString("pt-PT") + "); baixa à medida que tudo passa a ser registado."};
+      } else p = prever(l.serie, {historico: histDe(l), alvo: prever_, regularidade: dominante(l.regs), tipoCusto: dominante(l.tipos), crescimento});
       previsoes.set(l.id, p);
       if (p.metodo === "pontual") { const k = chaveLinha(l.empresa, l.seccao, l.rubrica, "Pontuais diversos"); const a = pontuais.get(k) || {empresa: l.empresa, seccao: l.seccao, rubrica: l.rubrica, serie: new Map(), linhas: []}; l.serie.forEach((v, m) => a.serie.set(m, r2((a.serie.get(m) || 0) + v))); a.linhas.push(l.linha); pontuais.set(k, a); }
     }
     // As linhas pontuais (0 cada uma) somam-se numa linha «Pontuais diversos» da rubrica, prevista pela média do conjunto
     const extra = new Map();
     for (const [k, a] of pontuais) {
-      const p = prever(a.serie, {historico, alvo: prever_, crescimento, forcar: "variável"});
+      let p = prever(a.serie, {historico, alvo: prever_, crescimento, forcar: "variável"});
+      // Investimentos pontuais são decisões, não tendência: não se projectam (planeie-os à mão)
+      if (a.seccao === "INV") { const z = new Map(); prever_.forEach((m) => z.set(m, 0)); p = {valores: z, metodo: "a planear", explicacao: "Investimentos pontuais não se repetem por tendência: introduza o plano de investimento à mão."}; }
       p.explicacao += " Inclui " + a.linhas.length + " linha(s): " + a.linhas.slice(0, 6).join(", ") + (a.linhas.length > 6 ? "…" : "") + ".";
       extra.set(k, {id: k, empresa: a.empresa, seccao: a.seccao, rubrica: a.rubrica, linha: "Pontuais diversos", serie: new Map(), regs: new Map(), tipos: new Map(), fontes: new Map([["Previsão agregada", 1]]), n: 0, contrapartes: new Map(), agregado: true, previsao: p});
     }

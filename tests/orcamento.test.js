@@ -73,3 +73,23 @@ test("falta de registos depois do último mês de uma fonte não é zero", () =>
   assert.equal(mod.cobertura["Recebimento (Tesouraria)"], "2026-07");
   assert.equal(mod.linhas.find((l) => l.linha === "Inquilino").valores["2027-03"].orcamento, 5000);
 });
+
+test("conferência com o extracto: diferença por conta, transferências internas, calendário e intragrupo", () => {
+  const empresas = [{ID_Empresa: "E1", Nome_Empresa: "SIR"}, {ID_Empresa: "E2", Nome_Empresa: "Metrobus"}];
+  const contas = [{ID_Conta: "K1", ID_Empresa: "E1"}, {ID_Conta: "K2", ID_Empresa: "E1"}];
+  const mov = (id, conta, d, v, desc = "Pagamento") => ({ID_Movimento: id, ID_Conta: conta, Data_Movimento: d, Valor: v, Descricao: desc});
+  const r = O.factos({empresas, contas,
+    registos: [{idDocumento: "D1", empresa: "SIR", categoria: "Gas", sector: "Administração e Finanças", fornecedor: "Gás Lda"}, {idDocumento: "D2", empresa: "SIR", categoria: "Serviços", fornecedor: "Metrobus SA"}],
+    pagamentos: [{ID_Despesa: "D1", ID_Conta: "K1", Data_Pagamento: "2026-01-10", Valor_Pagamento: 300}, {ID_Despesa: "D1", ID_Conta: "K1", Data_Pagamento: "2026-02-27", Valor_Pagamento: 5000}, {ID_Despesa: "D2", ID_Conta: "K1", Data_Pagamento: "2026-01-12", Valor_Pagamento: 100}],
+    movimentos: [mov("a", "K1", "2026-01-10", -300), mov("b", "K1", "2026-01-20", -4000), mov("t1", "K1", "2026-01-21", -9000, "Transf"), mov("t2", "K2", "2026-01-22", 9000, "Transf"),
+      mov("c", "K1", "2026-02-05", -2000), mov("d", "K1", "2026-03-02", -5000), mov("e", "K1", "2026-03-28", -100), mov("f", "K2", "2026-03-28", -1, "x")]});
+  const gap = (ym) => r.factos.filter((f) => f.lacuna && f.ym === ym && f.seccao === "FSE").reduce((s, f) => s + f.valor, 0);
+  assert.equal(gap("2026-01"), 3900); // 4300 do banco − 300 − 100 registados; a transferência interna não conta
+  assert.equal(gap("2026-02"), 0);     // registado 5000 > banco 2000: 3000 passam para Março
+  assert.equal(gap("2026-03"), 2100);  // 5100 − 3000 de Fevereiro
+  assert.ok(r.factos.find((f) => f.contraparte === "Metrobus SA").intragrupo);
+  const cons = O.construir({factos: r.factos, ano: 2026, corte: "2026-03", semIntragrupo: true});
+  assert.ok(!cons.linhas.some((l) => l.linha === "Serviços"));
+  const p = O.construir({factos: r.factos, ano: 2026, corte: "2026-03"}).linhas.find((l) => l.linha === "Saídas do extracto sem registo na Tesouraria");
+  assert.equal(p.metodo, "conferência"); assert.equal(p.valores["2026-04"].orcamento, 2100);
+});
