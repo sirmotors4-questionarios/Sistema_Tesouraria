@@ -53,7 +53,7 @@ test("ligar débitos do extracto: concilia o movimento; soma tem de bater; depoi
   assert.match(f(w, {accao: "anular", id_emprestimo: id, motivo: "Registo duplicado"}).mensagem, /desligue/);
   // estado calculado no site
   const [e] = E.estado({emprestimos: w.ler("tbl_Emprestimos"), parcelas: w.ler("tbl_EmprestimoParcelas").map((x) => ({...x, Data_Vencimento: E.iso(x.Data_Vencimento)})), pagamentos: w.ler("tbl_EmprestimoPagamentos").map((x) => ({...x, Data: E.iso(x.Data)})), hoje: "2026-03-20"});
-  assert.deepEqual(e.parcelas.map((p) => p.estado), ["Pago", "Em Atraso", "Pendente"]);
+  assert.deepEqual(e.parcelas.map((p) => p.estado), ["Pago", "Em atraso", "Pendente"]);
   assert.deepEqual([e.desembolsado, e.mora, e.capitalDivida], [1200, 5, 800]);
   // desligar remove a ligação e a conciliação
   const lig = w.ler("tbl_EmprestimoPagamentos").find((x) => x.ID_Origem === "m3").ID_Ligacao;

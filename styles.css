@@ -764,3 +764,7 @@ button.fm-kpi{text-align:left;cursor:pointer;font:inherit}button.fm-kpi:hover{bo
 .em-aviso{color:#9a4a00}.em-ok{color:#146c2e}.em-vazio{padding:16px}
 .em-resumo th{text-align:left;font-weight:500;color:#475569}.em-ficha.ocupado{opacity:.75;pointer-events:none}
 .orc-metodo.m-contrato{background:#e0e7ff;color:#3730a3}
+#em-novo,#fm-tolerancia{white-space:nowrap}
+.em-tab td,.em-parc td{font-size:13px;padding-top:8px;padding-bottom:8px}.em-tab small,.em-parc small{color:#64748b}
+.em-parc th,.em-parc td{padding-left:8px;padding-right:8px;white-space:nowrap}
+@media (max-width:700px){.em-ficha,.fm-ficha{width:100vw}.em-abas{overflow-x:auto}}

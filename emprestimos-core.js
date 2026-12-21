@@ -148,7 +148,7 @@
         // Uma ligação «Prestação» (despesa / transferência) cobre capital e juros pela ordem: juros+selo primeiro, depois capital
         const capPago = Math.min(num(p.Capital), val(["Capital"]) + Math.max(0, val(["Prestação"]) - (num(p.Juros) + num(p.Imposto_Selo) - val(["Juros", "Imposto de selo"]))));
         const ultimo = ligs.map((g) => iso(g.Data)).sort().pop() || "";
-        const estadoP = anulado ? "Anulado" : pago >= prest - 1 ? "Pago" : venc && venc < hoje ? (pago > 0 ? "Em Atraso (parcial)" : "Em Atraso") : pago > 0 ? "Parcial" : "Pendente";
+        const estadoP = anulado ? "Anulado" : pago >= prest - 1 ? "Pago" : venc && venc < hoje ? (pago > 0 ? "Em atraso (parcial)" : "Em atraso") : pago > 0 ? "Parcial" : "Pendente";
         return {id: texto(p.ID_Parcela), nr: num(p.Nr_Parcela), tipo: texto(p.Tipo_Parcela) || "Normal", data: venc, prestacao: r2(prest), capital: r2(num(p.Capital)), juros: r2(num(p.Juros)), selo: r2(num(p.Imposto_Selo)),
           saldo: r2(num(p.Saldo_Capital)), pago, capitalPago: r2(Math.max(0, capPago)), mora, emFalta: r2(Math.max(0, prest - pago)), estado: estadoP, ultimoPagamento: ultimo,
           diasAtraso: estadoP === "Pago" ? Math.max(0, ultimo && venc ? dias(ultimo, venc) : 0) : venc && venc < hoje ? dias(hoje, venc) : 0, ligacoes: ligs, origem: texto(p.Origem)};

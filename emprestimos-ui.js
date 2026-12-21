@@ -9,9 +9,10 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const fmt = new Intl.NumberFormat("pt-MZ", {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const mt = (v) => fmt.format(Number(v) || 0);
+  const pct = (v) => String(Number(v) || 0).replace(".", ",") + "%";
   const dataPt = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || "") ? d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4) : "—");
   const hoje = () => new Date().toLocaleDateString("en-CA");
-  const COR = {Activo: "em-activo", "Em atraso": "em-atraso", Liquidado: "em-liquidado", Anulado: "em-anulado", Pago: "em-liquidado", Pendente: "em-pendente", Parcial: "em-activo", "Em Atraso": "em-atraso", "Em Atraso (parcial)": "em-atraso"};
+  const COR = {Activo: "em-activo", "Em atraso": "em-atraso", Liquidado: "em-liquidado", Anulado: "em-anulado", Pago: "em-liquidado", Pendente: "em-pendente", Parcial: "em-activo", "Em atraso (parcial)": "em-atraso"};
   const chip = (t) => '<span class="em-chip ' + (COR[t] || "") + '">' + esc(t) + "</span>";
   let dados = null, aberto = null, aba = "cadastro", rascunho = null, parcelaSel = null, ocupado = false, filtroParc = {estado: "", ano: ""};
 
@@ -41,8 +42,8 @@
     opcoes("em-tipo", E.TIPOS, "Todos"); opcoes("em-empresa", uniq((e) => e.empresa), "Todas"); opcoes("em-banco", uniq((e) => e.banco), "Todos");
     const k = E.resumo(L, hoje());
     $("em-kpis").innerHTML = [["Capital em dívida (bancos)", mt(k.capitalDivida) + " MT"], ["Prestações nos próximos 30 dias", mt(k.proximos30) + " MT"], ["Próximos 90 dias", mt(k.proximos90) + " MT"],
-      ["Em atraso", mt(k.emAtraso) + " MT · " + k.nAtraso, k.emAtraso > 0 ? "neg" : ""], ["Juros, selo e mora pagos em " + hoje().slice(0, 4), mt(k.jurosAno) + " MT" + (k.moraAno ? " (mora " + mt(k.moraAno) + ")" : ""), k.moraAno ? "neg" : ""],
-      ["Concedidos a colaboradores", mt(k.colaboradores) + " MT · " + k.nColaboradores]].map(([t, v, c]) => '<div class="orc-kpi ' + (c || "") + '"><span>' + esc(t) + "</span><strong>" + esc(v) + "</strong></div>").join("");
+      ["Em atraso", mt(k.emAtraso) + " MT" + (k.nAtraso ? " · " + k.nAtraso + (k.nAtraso === 1 ? " empréstimo" : " empréstimos") : ""), k.emAtraso > 0 ? "neg" : ""], ["Juros, selo e mora pagos em " + hoje().slice(0, 4), mt(k.jurosAno) + " MT" + (k.moraAno ? " (mora " + mt(k.moraAno) + ")" : ""), k.moraAno ? "neg" : ""],
+      ["Concedidos a colaboradores", mt(k.colaboradores) + " MT" + (k.nColaboradores ? " · " + k.nColaboradores + (k.nColaboradores === 1 ? " contrato" : " contratos") : "")]].map(([t, v, c]) => '<div class="orc-kpi ' + (c || "") + '"><span>' + esc(t) + "</span><strong>" + esc(v) + "</strong></div>").join("");
     const pl = dados.porLigar;
     $("em-alertas").innerHTML = pl.length ? '<details class="em-alerta"><summary>⚠ ' + pl.length + " débito(s) de crédito no extracto por ligar a um empréstimo (" + mt(pl.reduce((s, m) => s + Math.abs(Number(m.Valor)), 0)) + ' MT)</summary><p class="note">Amortizações, juros de crédito, selo e mora que o banco debitou e ainda não estão ligados a nenhuma prestação. Abra o empréstimo e use «Ligar pagamento» na prestação, ou registe o empréstimo se ainda não existir.</p><div class="table-wrap"><table class="data-table"><thead><tr><th>Data</th><th>Conta</th><th>Descrição</th><th class="num">Valor</th></tr></thead><tbody>'
       + pl.slice().sort((a, b) => String(E.iso(b.Data_Movimento)).localeCompare(E.iso(a.Data_Movimento))).slice(0, 60).map((m) => { const c = ctx().contas().find((x) => String(x.ID_Conta) === String(m.ID_Conta)) || {}; return "<tr><td>" + esc(dataPt(E.iso(m.Data_Movimento))) + "</td><td>" + esc(c.Designacao_Conta || m.Conta) + "</td><td>" + esc(m.Descricao) + '</td><td class="num">' + esc(mt(Math.abs(m.Valor))) + "</td></tr>"; }).join("") + "</tbody></table></div></details>" : "";
@@ -52,11 +53,12 @@
       && (!q || [e.id, e.banco, e.contraparte, e.empresa, e.registo.Referencia_Contrato].join(" ").toLowerCase().includes(q)))
       .sort((a, b) => (b.parcelasVencidas - a.parcelasVencidas) || String(a.proxima?.data || "9").localeCompare(String(b.proxima?.data || "9")));
     if (!lista.length) { $("em-lista").innerHTML = '<p class="note em-vazio">' + (L.length ? "Nenhum empréstimo com estes filtros." : "Ainda não há empréstimos registados. Comece por «Novo empréstimo»: o plano pode ser gerado ou colado do documento do banco.") + "</p>"; return; }
-    $("em-lista").innerHTML = '<table class="data-table em-tab"><thead><tr><th>Nº</th><th>Estado</th><th>Tipo</th><th>Empresa</th><th>Banco / contraparte</th><th class="num">Capital</th><th>Taxa</th><th class="num">Em dívida</th><th>Amortizado</th><th>Próxima prestação</th><th class="num">Em atraso</th></tr></thead><tbody>'
-      + lista.map((e) => { const pct = e.capital ? Math.round((e.capitalPago / e.capital) * 100) : 0;
-        return '<tr class="em-linha" data-em="' + esc(e.id) + '" tabindex="0"><td>' + esc(e.id) + "</td><td>" + chip(e.estado) + "</td><td>" + esc(e.tipo) + "</td><td>" + esc(e.empresa) + "</td><td>" + esc(e.contraparte) + '</td><td class="num">' + esc(mt(e.descoberto ? e.limite : e.capital)) + " " + esc(e.moeda) + "</td><td>" + esc(e.taxa) + "%</td>"
-          + '<td class="num">' + (e.descoberto ? "—" : esc(mt(e.capitalDivida))) + "</td><td>" + (e.descoberto ? "—" : '<div class="fm-barra" title="' + pct + '% do capital amortizado"><span style="width:' + pct + '%"></span></div><small>' + pct + "%</small>") + "</td>"
-          + "<td>" + (e.proxima ? esc(dataPt(e.proxima.data)) + " · " + esc(mt(e.proxima.emFalta)) : "—") + '</td><td class="num' + (e.emAtraso ? " neg" : "") + '">' + (e.emAtraso ? esc(mt(e.emAtraso)) + " (" + e.parcelasVencidas + ")" : "—") + "</td></tr>"; }).join("") + "</tbody></table>";
+    $("em-lista").innerHTML = '<table class="data-table em-tab"><thead><tr><th>Empréstimo</th><th>Estado</th><th>Banco / contraparte</th><th class="num">Capital · taxa</th><th class="num">Em dívida</th><th>Amortizado</th><th>Próxima prestação</th><th class="num">Em atraso</th></tr></thead><tbody>'
+      + lista.map((e) => { const am = e.capital ? Math.round((e.capitalPago / e.capital) * 100) : 0;
+        return '<tr class="em-linha" data-em="' + esc(e.id) + '" tabindex="0"><td><b>' + esc(e.id) + "</b><br><small>" + esc(e.tipo) + "</small></td><td>" + chip(e.estado) + "</td><td>" + esc(e.contraparte) + "<br><small>" + esc(e.empresa) + "</small></td>"
+          + '<td class="num">' + esc(mt(e.descoberto ? e.limite : e.capital)) + (e.moeda !== "MZN" ? " " + esc(e.moeda) : "") + "<br><small>" + esc(pct(e.taxa)) + (e.descoberto ? " · limite" : "") + "</small></td>"
+          + '<td class="num">' + (e.descoberto ? "—" : esc(mt(e.capitalDivida))) + "</td><td>" + (e.descoberto ? "—" : '<div class="fm-barra" title="' + am + '% do capital amortizado"><span style="width:' + am + '%"></span></div><small>' + am + "%</small>") + "</td>"
+          + "<td>" + (e.proxima ? esc(dataPt(e.proxima.data)) + "<br><small>" + esc(mt(e.proxima.emFalta)) + "</small>" : "—") + '</td><td class="num' + (e.emAtraso ? " neg" : "") + '">' + (e.emAtraso ? esc(mt(e.emAtraso)) + "<br><small>" + e.parcelasVencidas + (e.parcelasVencidas === 1 ? " prestação" : " prestações") + "</small>" : "—") + "</td></tr>"; }).join("") + "</tbody></table>";
     if (aberto && aberto !== "novo") { const e = procurar(aberto); if (e) ficha(e); else fecharFicha(); }
   }
 
@@ -151,7 +153,7 @@
     const anos = [...new Set(e.parcelas.map((p) => p.data.slice(0, 4)))];
     const ps = e.parcelas.filter((p) => (!filtroParc.estado || (filtroParc.estado === "Por pagar" ? p.estado !== "Pago" : p.estado.startsWith(filtroParc.estado))) && (!filtroParc.ano || p.data.slice(0, 4) === filtroParc.ano));
     const auto = sugestoesAuto(e);
-    let h = '<div class="fm-controlo"><label>Estado<select id="em-pf-estado">' + ["", "Por pagar", "Pendente", "Pago", "Parcial", "Em Atraso"].map((x) => '<option value="' + x + '"' + (filtroParc.estado === x ? " selected" : "") + ">" + (x || "Todos") + "</option>").join("") + '</select></label><label>Ano<select id="em-pf-ano"><option value="">Todos</option>' + anos.map((a) => '<option' + (filtroParc.ano === a ? " selected" : "") + ">" + a + "</option>").join("") + "</select></label>"
+    let h = '<div class="fm-controlo"><label>Estado<select id="em-pf-estado">' + ["", "Por pagar", "Pendente", "Pago", "Parcial", "Em atraso"].map((x) => '<option value="' + x + '"' + (filtroParc.estado === x ? " selected" : "") + ">" + (x || "Todos") + "</option>").join("") + '</select></label><label>Ano<select id="em-pf-ano"><option value="">Todos</option>' + anos.map((a) => '<option' + (filtroParc.ano === a ? " selected" : "") + ">" + a + "</option>").join("") + "</select></label>"
       + (auto.length ? '<button type="button" class="btn btn-primary" data-em-acc="auto">Ligar ' + auto.length + " prestação(ões) com débitos que conferem</button>" : "")
       + (e.parcelas.some((p) => /atraso/i.test(p.estado)) ? '<button type="button" class="btn" data-em-acc="anteriores" title="Prestações pagas antes de o sistema ter extractos">Reconhecer pagas antes do sistema…</button>' : "") + "</div>";
     h += '<div class="table-wrap"><table class="data-table em-parc"><thead><tr><th>Nº</th><th>Estado</th><th>Vencimento</th><th class="num">Prestação</th><th class="num">Capital</th><th class="num">Juros</th><th class="num">Selo</th><th class="num">Pago</th><th class="num">Em falta</th><th class="num">Saldo</th><th>Dias</th></tr></thead><tbody>'
@@ -198,7 +200,7 @@
     return '<div class="em-resumo"><table class="data-table"><tbody>' + linha("Capital", mt(e.capital) + " " + esc(e.moeda)) + linha("Desembolso recebido (ligado)", mt(e.desembolsado)) + linha("Capital pago", mt(e.capitalPago)) + linha("Capital em dívida", "<b>" + mt(e.capitalDivida) + "</b>")
       + linha("Juros e selo pagos", mt(e.jurosPagos)) + linha("Juros e selo por pagar (plano)", mt(e.jurosEmDivida)) + linha("Juros de mora e atraso", mt(e.mora), e.mora ? "neg" : "") + linha("Total pago", mt(e.totalPago))
       + linha("Prestações pagas / pendentes / vencidas", e.parcelasPagas + " / " + e.parcelasPendentes + " / " + e.parcelasVencidas, e.parcelasVencidas ? "neg" : "")
-      + linha("Próxima prestação", e.proxima ? dataPt(e.proxima.data) + " · " + mt(e.proxima.emFalta) : "—") + linha("Taxa · método · periodicidade", esc(e.taxa + "% · " + e.metodo + " · " + e.periodicidade)) + "</tbody></table>"
+      + linha("Próxima prestação", e.proxima ? dataPt(e.proxima.data) + " · " + mt(e.proxima.emFalta) : "—") + linha("Taxa · método · periodicidade", esc(pct(e.taxa) + " · " + e.metodo + " · " + e.periodicidade)) + "</tbody></table>"
       + '<h4>Por ano</h4><table class="data-table"><thead><tr><th>Ano</th><th class="num">Capital</th><th class="num">Juros + selo</th><th class="num">Pago</th></tr></thead><tbody>' + [...porAno.entries()].map(([a, x]) => "<tr><td>" + a + '</td><td class="num">' + mt(x.cap) + '</td><td class="num">' + mt(x.jur) + '</td><td class="num">' + mt(x.pago) + "</td></tr>").join("") + "</tbody></table>"
       + '<div class="fm-botoes"><button type="button" class="btn" data-em-acc="imprimir">Imprimir plano e situação</button></div></div>';
   }
@@ -344,7 +346,7 @@
   }
   function imprimir(e) {
     const w = window.open("", "_blank"); if (!w) return;
-    w.document.write('<!DOCTYPE html><html lang="pt"><head><meta charset="utf-8"><title>' + esc(e.id) + '</title><style>body{font:12px system-ui,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:3px 6px}.n{text-align:right}</style></head><body><h2>' + esc(e.id + " · " + e.tipo + " · " + e.contraparte) + "</h2><p>" + esc(e.empresa) + " · capital " + mt(e.capital) + " " + esc(e.moeda) + " · taxa " + e.taxa + "% · " + esc(e.metodo + " · " + e.periodicidade) + " · em dívida <b>" + mt(e.capitalDivida) + "</b></p>"
+    w.document.write('<!DOCTYPE html><html lang="pt"><head><meta charset="utf-8"><title>' + esc(e.id) + '</title><style>body{font:12px system-ui,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:3px 6px}.n{text-align:right}</style></head><body><h2>' + esc(e.id + " · " + e.tipo + " · " + e.contraparte) + "</h2><p>" + esc(e.empresa) + " · capital " + mt(e.capital) + " " + esc(e.moeda) + " · taxa " + pct(e.taxa) + " · " + esc(e.metodo + " · " + e.periodicidade) + " · em dívida <b>" + mt(e.capitalDivida) + "</b></p>"
       + '<table><thead><tr><th>Nº</th><th>Vencimento</th><th>Estado</th><th class="n">Prestação</th><th class="n">Capital</th><th class="n">Juros</th><th class="n">Selo</th><th class="n">Pago</th><th class="n">Saldo</th></tr></thead><tbody>'
       + e.parcelas.map((p) => "<tr><td>" + p.nr + "</td><td>" + dataPt(p.data) + "</td><td>" + esc(p.estado) + '</td><td class="n">' + mt(p.prestacao) + '</td><td class="n">' + mt(p.capital) + '</td><td class="n">' + mt(p.juros) + '</td><td class="n">' + mt(p.selo) + '</td><td class="n">' + mt(p.pago) + '</td><td class="n">' + mt(p.saldo) + "</td></tr>").join("") + "</tbody></table><script>print()<\/script></body></html>");
     w.document.close();

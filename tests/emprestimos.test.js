@@ -31,7 +31,7 @@ test("estado das parcelas pelas ligações: Pago, Parcial, Em Atraso; indicadore
     {ID_Emprestimo: "EMP000001", ID_Parcela: "EMP000001|002", Componente: "Mora", Valor: 12, Data: "2026-03-15"},
     {ID_Emprestimo: "EMP000001", ID_Parcela: "", Componente: "Desembolso", Valor: 1200, Data: "2026-01-02"}];
   const [e] = E.estado({emprestimos: [emp], parcelas: parc, pagamentos: pag, hoje: "2026-03-20"});
-  assert.deepEqual(e.parcelas.map((p) => p.estado), ["Pago", "Em Atraso (parcial)", "Pendente"]);
+  assert.deepEqual(e.parcelas.map((p) => p.estado), ["Pago", "Em atraso (parcial)", "Pendente"]);
   assert.equal(e.parcelas[1].capitalPago, 150); // 200 pagos: 50 de juros+selo primeiro, 150 de capital
   assert.deepEqual([e.capitalPago, e.capitalDivida, e.parcelasPagas, e.parcelasVencidas, e.emAtraso, e.mora, e.desembolsado, e.estado], [550, 650, 1, 1, 250, 12, 1200, "Em atraso"]);
   assert.equal(e.proxima.nr, 2);
