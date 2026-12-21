@@ -206,6 +206,86 @@
     return {factos: out, excluidos, lacunas};
   }
 
+
+  /* Base conciliada: o realizado do orçamento é só o que está conciliado em tbl_ConciliacaoBancaria (cada movimento do
+   * banco ligado ao seu documento) + encargos bancários (justificados pela natureza, como na conciliação). Cada facto é
+   * classificado pelo documento ligado; data e valor do banco. Devolve também a cobertura da conciliação por empresa e
+   * mês (valor conciliado ou justificado ÷ valor dos movimentos, sem transferências entre contas do Grupo). */
+  function factosConciliados({conciliacoes = [], pagamentos = [], registos = [], recebimentos = [], recibos = [], movimentos = [], contas = [], empresas = [], ehEncargo = () => false} = {}) {
+    const oficiais = (empresas || []).map((e) => texto(e.Nome_Empresa ?? e.nome ?? e)).filter(Boolean);
+    const nomeEmp = new Map((empresas || []).map((e) => [texto(e.ID_Empresa), texto(e.Nome_Empresa)]));
+    const empConta = new Map((contas || []).map((c) => [texto(c.ID_Conta), empresaOficial(nomeEmp.get(texto(c.ID_Empresa)) || "", oficiais)]));
+    const movPorId = new Map((movimentos || []).map((m) => [texto(m.ID_Movimento), m]));
+    const pagPorId = new Map((pagamentos || []).map((p) => [texto(p.ID_Pagamento), p]));
+    const regPorDespesa = new Map((registos || []).map((r) => [texto(r.idDocumento), r]));
+    const recPorId = new Map((recibos || []).map((r) => [texto(r.ID_Recibo).toUpperCase(), r]));
+    const recebPorChave = new Map();
+    for (const r of recebimentos || []) { const k = [texto(r.Empresa), texto(r["Tipo Doc Recibo"]), texto(r["Ano Recibo"]), texto(r["Nr Recibo"])].join("|").toUpperCase(); if (!/\|\|/.test(k)) recebPorChave.set(k, r); }
+    const out = [], semDoc = [];
+    const base = (c, m) => { const d = iso(c.Data_Banco) || iso(m?.Data_Movimento); return d ? {data: d, ym: d.slice(0, 7), conta: texto(m?.ID_Conta), ref: texto(c.ID_Movimento), conciliado: true} : null; };
+    for (const c of conciliacoes || []) {
+      const m = movPorId.get(texto(c.ID_Movimento)), b = base(c, m); if (!b) continue;
+      const tipo = chave(c.Tipo_Documento), id = texto(c.ID_Documento), v = r2(Math.abs(num(c.Valor)) || Math.abs(num(c.Valor_Banco)));
+      if (!v) continue;
+      const empConc = empConta.get(b.conta) || "Sem empresa";
+      if (tipo === "pagamento" || tipo === "despesa") {
+        const p = tipo === "pagamento" ? pagPorId.get(id) : null, r = regPorDespesa.get(texto(p ? p.ID_Despesa : id)) || {};
+        const cls = classificarSaida(r, texto(p?.Observacoes));
+        if (!cls.seccao) continue; // fundo de maneio, acertos, transferências internas
+        out.push({...b, empresa: empresaOficial(r.empresa, oficiais) !== "Sem empresa" ? empresaOficial(r.empresa, oficiais) : empConc, valor: v, fonte: "Conciliado (saída)", regularidade: texto(r.regularidade), tipoCusto: texto(r.tipoCusto), contraparte: texto(r.fornecedor) || texto(c.Documento), ...cls});
+      } else if (tipo === "salario") {
+        out.push({...b, empresa: empresaOficial(texto(c.Empresa_RH), oficiais), valor: v, fonte: "Conciliado (salários)", regularidade: "Mensal", tipoCusto: "Custos Fixos", contraparte: texto(c.Documento),
+          seccao: "PES", rubrica: "SALÁRIOS E IMPOSTOS RELACIONADOS", linha: "Salários Líquidos"});
+      } else if (tipo === "recibo") {
+        const rr = recebPorChave.get(id.toUpperCase()), rp = recPorId.get(id.toUpperCase()), emp = empresaOficial(texto(rr?.Empresa || rp?.Empresa || id.split("|")[0]), oficiais);
+        const cls = rr ? classificarEntrada({tipoReceita: rr["Tipo Receita"], fonte: rr["Fonte de Receita"], sector: rr.Sector, empresa: rr.Empresa, cliente: rr.Cliente})
+          : classificarEntrada({tipoReceita: "", fonte: "", sector: "", empresa: emp, cliente: texto(rp?.Cliente) || texto(c.Documento)});
+        if (!cls.seccao) continue;
+        out.push({...b, empresa: emp !== "Sem empresa" ? emp : empConc, valor: v, fonte: "Conciliado (recibo)", regularidade: chave(rr?.Categoria).includes("fixa") ? "Mensal" : "", tipoCusto: "", contraparte: texto(rr?.Cliente || rp?.Cliente || c.Documento), ...cls});
+      } else if (tipo === "vd" || tipo === "fecho") {
+        out.push({...b, empresa: empConc, valor: v, fonte: "Conciliado (VD/TPA)", regularidade: "", tipoCusto: "", contraparte: texto(c.Documento), seccao: "REC", rubrica: "OUTROS SERVIÇOS", linha: "Vendas a dinheiro (TPA / VD)"});
+      } else semDoc.push(c);
+    }
+    // Encargos bancários: justificados pela natureza na conciliação (não ficam gravados como ligação)
+    const conc = new Set((conciliacoes || []).map((c) => texto(c.ID_Movimento)));
+    for (const m of movimentos || []) {
+      const id = texto(m.ID_Movimento), v = num(m.Valor), d = iso(m.Data_Movimento);
+      if (!id || conc.has(id) || v >= 0 || !d || !ehEncargo({descricao: texto(m.Descricao), valor: v})) continue;
+      out.push({data: d, ym: d.slice(0, 7), conta: texto(m.ID_Conta), ref: id, conciliado: true, justificado: true, empresa: empConta.get(texto(m.ID_Conta)) || "Sem empresa", valor: r2(-v),
+        fonte: "Encargo bancário (justificado)", regularidade: "", tipoCusto: "", contraparte: texto(m.Descricao), seccao: "FSE", rubrica: "OUTROS FSE", linha: "Encargos bancários"});
+    }
+    // Cobertura: por empresa e mês, valor conciliado/justificado ÷ valor dos movimentos (sem transferências internas)
+    const mv = (movimentos || []).map((m) => ({id: texto(m.ID_Movimento), conta: texto(m.ID_Conta), d: iso(m.Data_Movimento), v: num(m.Valor), desc: texto(m.Descricao)})).filter((m) => m.d && m.v);
+    const interno = transferenciasInternas(mv), cobertura = new Map();
+    for (const m of mv) {
+      if (interno.has(m.id)) continue;
+      const k = (empConta.get(m.conta) || "Sem empresa") + "|" + m.d.slice(0, 7), o = cobertura.get(k) || {total: 0, conciliado: 0, n: 0, nConciliado: 0};
+      o.total += Math.abs(m.v); o.n++;
+      if (conc.has(m.id) || (m.v < 0 && ehEncargo({descricao: m.desc, valor: m.v}))) { o.conciliado += Math.abs(m.v); o.nConciliado++; }
+      cobertura.set(k, o);
+    }
+    cobertura.forEach((o) => { o.pct = o.total ? Math.round((o.conciliado / o.total) * 1000) / 10 : 0; });
+    const doGrupo = (t) => { const k = chave(t); return !!k && oficiais.some((o) => { const ko = chave(o); return ko.length >= 3 && (k === ko || k.startsWith(ko + " ") || (ko === "sir" && /^sir (comercio|comercial|motors)/.test(k))); }); };
+    for (const f of out) if (f.contraparte && doGrupo(f.contraparte)) f.intragrupo = true;
+    return {factos: out, cobertura, semDocumento: semDoc};
+  }
+  // Débito numa conta do Grupo e crédito do mesmo valor noutra conta do Grupo (±2 dias): transferência interna
+  function transferenciasInternas(mv) {
+    const creditos = new Map(); mv.filter((m) => m.v > 0).forEach((m) => { const k = Math.round(m.v * 100); (creditos.get(k) || creditos.set(k, []).get(k)).push(m); });
+    const interno = new Set();
+    for (const m of mv.filter((x) => x.v < 0)) {
+      const par = (creditos.get(Math.round(-m.v * 100)) || []).find((c) => !interno.has(c.id) && c.conta !== m.conta && Math.abs(Date.parse(c.d) - Date.parse(m.d)) <= 2 * 86400000);
+      if (par) { interno.add(m.id); interno.add(par.id); }
+    }
+    return interno;
+  }
+  // Meses que servem de base à previsão: conciliados pelo menos minimo% (por empresa)
+  function mesesBase(cobertura, minimo = 80) {
+    const out = new Map();
+    cobertura.forEach((o, k) => { const [e, ym] = k.split("|"); if (o.pct >= minimo) (out.get(e) || out.set(e, new Set()).get(e)).add(ym); });
+    return out;
+  }
+
   // ---------- Previsão ----------
   const media = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
   const mediana = (a) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), k = Math.floor(s.length / 2); return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
@@ -263,7 +343,7 @@
    * corte: último mês fechado (AAAA-MM). Meses até ao corte = realizado; depois = previsão (no ano do orçamento e no
    * resto do ano corrente). ajustes: Map chaveLinha → {meses: {ym: valor}} | {pct}. */
   function chaveLinha(empresa, seccao, rubrica, linha) { return [empresa, seccao, rubrica, linha].join("|"); }
-  function construir({factos: fs = [], ano, corte, crescimento = 0, ajustes = new Map(), empresa = "", fimExtracto = "", mesesConferidos = null, semIntragrupo = false} = {}) {
+  function construir({factos: fs = [], ano, corte, crescimento = 0, ajustes = new Map(), empresa = "", fimExtracto = "", mesesConferidos = null, semIntragrupo = false, mesesBase: base = null} = {}) {
     if (semIntragrupo) fs = fs.filter((f) => !f.intragrupo);
     // Meses em que o extracto foi conferido com os registos (para as linhas «sem registo na Tesouraria»)
     const conferidos = (mesesConferidos ? [...mesesConferidos] : [...new Set(fs.filter((f) => f.lacuna).map((f) => f.ym))]).filter((m) => m <= corte).sort();
@@ -312,6 +392,11 @@
         const ult = conferidos[conferidos.length - 1], v = ult ? l.serie.get(ult) || 0 : 0, vals = new Map();
         prever_.forEach((m) => vals.set(m, r2(v)));
         p = {valores: vals, metodo: "conferência", explicacao: "Diferença entre o extracto e os registos da Tesouraria. Previsto o valor do último mês conferido (" + (ult || "—") + ": " + r2(v).toLocaleString("pt-PT") + "); baixa à medida que tudo passa a ser registado."};
+      } else if (base) {
+        // Só meses suficientemente conciliados servem de base (o que não está conciliado não entra na previsão)
+        const h = [...(base.get(l.empresa) || [])].filter((m) => m <= corte).sort();
+        if (!h.length) { const z = new Map(); prever_.forEach((m) => z.set(m, 0)); p = {valores: z, metodo: "sem base conciliada", explicacao: "Nenhum mês desta empresa está conciliado o suficiente para servir de base: concilie os extractos para prever."}; }
+        else { p = prever(l.serie, {historico: h, alvo: prever_, regularidade: dominante(l.regs), tipoCusto: dominante(l.tipos), crescimento}); p.explicacao += " Base: " + h.length + " mês(es) conciliado(s) (" + h.join(", ") + ")."; }
       } else p = prever(l.serie, {historico: histDe(l), alvo: prever_, regularidade: dominante(l.regs), tipoCusto: dominante(l.tipos), crescimento});
       previsoes.set(l.id, p);
       if (p.metodo === "pontual") { const k = chaveLinha(l.empresa, l.seccao, l.rubrica, "Pontuais diversos"); const a = pontuais.get(k) || {empresa: l.empresa, seccao: l.seccao, rubrica: l.rubrica, serie: new Map(), linhas: []}; l.serie.forEach((v, m) => a.serie.set(m, r2((a.serie.get(m) || 0) + v))); a.linhas.push(l.linha); pontuais.set(k, a); }
@@ -319,7 +404,8 @@
     // As linhas pontuais (0 cada uma) somam-se numa linha «Pontuais diversos» da rubrica, prevista pela média do conjunto
     const extra = new Map();
     for (const [k, a] of pontuais) {
-      let p = prever(a.serie, {historico, alvo: prever_, crescimento, forcar: "variável"});
+      const hAg = base ? [...(base.get(a.empresa) || [])].filter((m) => m <= corte).sort() : historico;
+      let p = hAg.length ? prever(a.serie, {historico: hAg, alvo: prever_, crescimento, forcar: "variável"}) : {valores: new Map(prever_.map((m) => [m, 0])), metodo: "sem base conciliada", explicacao: "Sem meses conciliados."};
       // Investimentos pontuais são decisões, não tendência: não se projectam (planeie-os à mão)
       if (a.seccao === "INV") { const z = new Map(); prever_.forEach((m) => z.set(m, 0)); p = {valores: z, metodo: "a planear", explicacao: "Investimentos pontuais não se repetem por tendência: introduza o plano de investimento à mão."}; }
       p.explicacao += " Inclui " + a.linhas.length + " linha(s): " + a.linhas.slice(0, 6).join(", ") + (a.linhas.length > 6 ? "…" : "") + ".";
@@ -396,6 +482,6 @@
     return m;
   }
 
-  return Object.freeze({SECCOES, RESULTADOS, MESES, classificarSaida, classificarEntrada, classificarMovimento, factos, prever, construir, totais, saldoProjectado,
+  return Object.freeze({factosConciliados, transferenciasInternas, mesesBase, SECCOES, RESULTADOS, MESES, classificarSaida, classificarEntrada, classificarMovimento, factos, prever, construir, totais, saldoProjectado,
     linhasParaGravar, ajustesDaBase, chaveLinha, mesesEntre, somaMes, empresaOficial, iso, valorCelula});
 });

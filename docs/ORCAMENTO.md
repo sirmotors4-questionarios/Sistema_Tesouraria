@@ -58,3 +58,13 @@ secção com Rubrica · Descrição · meses · método · motivo do ajuste.
   entradas −16% a +13%; erro mensal por empresa×secção 45–55% (pagamentos irregulares), sempre abaixo dos métodos
   ingénuos (média dos 3 meses / último mês).
 - Gastos com pessoal previstos para 2027 ≈ 5,1 M MT/mês; folha do RH 2026: 4,4–5,6 M/mês líquidos (média 5,1 M).
+
+## Regra: só o que está conciliado (desde Dezembro 2026)
+O orçamento usa `factosConciliados`: cada movimento do banco conciliado (tbl_ConciliacaoBancaria) entra com o valor e a
+data do banco, classificado pelo documento ligado — saída (despesa/categoria/sector), recibo (tipo de receita/cliente),
+salários do RH (Pessoal), VD/TPA (Outros serviços) — mais os encargos bancários, justificados pela natureza como na
+conciliação. Saídas e recebimentos registados mas não conciliados, e movimentos do banco por conciliar, **não entram**.
+A previsão usa só os meses de cada empresa com pelo menos «Mínimo conciliado %» (por omissão 80%) do valor dos
+movimentos conciliado (transferências entre contas do Grupo fora); sem esses meses a linha fica a 0. A tabela mostra o
+% conciliado de cada mês e marca com ✓ os meses usados como base. As secções anteriores (conferência com o extracto)
+descrevem a versão anterior, já não usada pelo ecrã.

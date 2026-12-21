@@ -93,3 +93,22 @@ test("conferência com o extracto: diferença por conta, transferências interna
   const p = O.construir({factos: r.factos, ano: 2026, corte: "2026-03"}).linhas.find((l) => l.linha === "Saídas do extracto sem registo na Tesouraria");
   assert.equal(p.metodo, "conferência"); assert.equal(p.valores["2026-04"].orcamento, 2100);
 });
+
+test("base conciliada: só o que está ligado no tbl_ConciliacaoBancaria entra, e só meses conciliados preveem", () => {
+  const empresas = [{ID_Empresa: "E1", Nome_Empresa: "SIR"}], contas = [{ID_Conta: "K1", ID_Empresa: "E1"}];
+  const mov = (id, d, v, desc = "Pagamento") => ({ID_Movimento: id, ID_Conta: "K1", Data_Movimento: d, Valor: v, Descricao: desc});
+  const r = O.factosConciliados({empresas, contas,
+    registos: [{idDocumento: "D1", empresa: "SIR", categoria: "Gas", sector: "Administração e Finanças", fornecedor: "Gás Lda"}],
+    pagamentos: [{ID_Pagamento: "P1", ID_Despesa: "D1", ID_Conta: "K1", Data_Pagamento: "2026-01-10", Valor_Pagamento: 300}, {ID_Pagamento: "P2", ID_Despesa: "D1", ID_Conta: "K1", Data_Pagamento: "2026-02-10", Valor_Pagamento: 999}],
+    movimentos: [mov("a", "2026-01-10", -300), mov("b", "2026-01-20", -50, "Comissao de manutencao"), mov("c", "2026-02-10", -999), mov("s", "2026-01-25", -1000, "BULK SALARIOS")],
+    conciliacoes: [{ID_Movimento: "a", Tipo_Documento: "pagamento", ID_Documento: "P1", Valor: 300, Data_Banco: "2026-01-10"}, {ID_Movimento: "s", Tipo_Documento: "salario", ID_Documento: "RH|SIR|2026|01|1", Valor: 1000, Empresa_RH: "SIR", Data_Banco: "2026-01-25"}],
+    ehEncargo: (m) => /comiss/i.test(m.descricao)});
+  assert.deepEqual(r.factos.map((f) => [f.linha, f.valor]).sort(), [["Encargos bancários", 50], ["Gas", 300], ["Salários Líquidos", 1000]]); // P2 não conciliado: fora
+  assert.equal(r.cobertura.get("SIR|2026-01").pct, 100);
+  assert.equal(r.cobertura.get("SIR|2026-02").pct, 0);
+  const base = O.mesesBase(r.cobertura, 80);
+  assert.deepEqual([...base.get("SIR")], ["2026-01"]);
+  const m = O.construir({factos: r.factos, ano: 2026, corte: "2026-02", mesesBase: base});
+  assert.equal(m.linhas.find((l) => l.linha === "Gas").valores["2026-03"].orcamento, 300);
+  assert.match(m.linhas.find((l) => l.linha === "Gas").explicacao, /Base: 1 mês/);
+});

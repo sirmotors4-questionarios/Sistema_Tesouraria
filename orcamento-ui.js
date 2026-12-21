@@ -15,7 +15,7 @@
   const hojeIso = () => new Date().toLocaleDateString("en-CA");
   const OPC = "sir.tesouraria.orcamento.v1";
   const lerLS = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "null") ?? d; } catch { return d; } };
-  const opc = Object.assign({empresa: "", ano: new Date().getFullYear() + 1, crescimento: 0}, lerLS(OPC, {}));
+  const opc = Object.assign({empresa: "", ano: new Date().getFullYear() + 1, crescimento: 0, minConc: 80}, lerLS(OPC, {}));
   const guardarOpc = () => { try { localStorage.setItem(OPC, JSON.stringify(opc)); } catch { /* sem armazenamento */ } };
   // Ajustes ainda não gravados: empresa|ano → Map(idLinha → ajuste)
   const pendentes = new Map();
@@ -29,12 +29,13 @@
     if (cache && cache.versao === c) return cache;
     const empresas = empresasBase(), movs = c.tabela("tbl_MovimentosBancarios");
     const ehEncargo = (m) => !!(window.TES_CONCILIACAO?.encargoBancario?.(m));
-    const r = O.factos({pagamentos: c.tabela("tblPagamentos"), registos: c.registos(), recebimentos: c.tabela("tbl_recebimentos"), recibos: c.tabela("tbl_Recibos"),
+    // Só o que está conciliado (ligado no tbl_ConciliacaoBancaria) e os encargos bancários justificados
+    const r = O.factosConciliados({pagamentos: c.tabela("tblPagamentos"), registos: c.registos(), recebimentos: c.tabela("tbl_recebimentos"), recibos: c.tabela("tbl_Recibos"),
       movimentos: movs, conciliacoes: c.tabela("tbl_ConciliacaoBancaria"), contas: c.contas(), empresas, ehEncargo});
     const fimExtracto = movs.reduce((m, x) => { const d = O.iso(x.Data_Movimento).slice(0, 7); return d > m ? d : m; }, "");
     let liquidez = null;
     try { if (G) liquidez = G.liquidez({contas: c.contas(), empresas, movimentos: movs, saldosMapa: c.tabela("tbl_SaldosMapa"), pagamentos: c.tabela("tblPagamentos"), hoje: hojeIso()}); } catch (e) { console.warn("Orçamento: liquidez", e); }
-    cache = {versao: c, factos: r.factos, excluidos: r.excluidos, fimExtracto, liquidez, gravado: c.tabela("tbl_Orcamento"), empresas: [...new Set(r.factos.map((f) => f.empresa))].filter((e) => e !== "Sem empresa").sort((a, b) => a.localeCompare(b))};
+    cache = {versao: c, factos: r.factos, cobertura: r.cobertura, excluidos: [], fimExtracto, liquidez, gravado: c.tabela("tbl_Orcamento"), empresas: [...new Set(r.factos.map((f) => f.empresa))].filter((e) => e !== "Sem empresa").sort((a, b) => a.localeCompare(b))};
     return cache;
   }
   function gravadoDe(empresa, ano) { return dadosBase().gravado.filter((l) => String(l.Empresa) === empresa && Number(l.Ano) === Number(ano)); }
@@ -45,7 +46,7 @@
     const d = dadosBase(), corte = corteActual(), ano = Number(opc.ano);
     const ajustes = O.ajustesDaBase(gravadoDe(empresa, ano), ano);
     (pendentes.get(chavePend(empresa)) || new Map()).forEach((v, k) => ajustes.set(k, v));
-    const mod = O.construir({factos: d.factos, ano, corte, crescimento: Number(opc.crescimento) || 0, ajustes, empresa, fimExtracto: d.fimExtracto, semIntragrupo});
+    const mod = O.construir({factos: d.factos, ano, corte, crescimento: Number(opc.crescimento) || 0, ajustes, empresa, fimExtracto: d.fimExtracto, semIntragrupo, mesesBase: O.mesesBase(d.cobertura, Number(opc.minConc) || 0)});
     const est = estadoGravado(empresa, ano), gravado = gravadoDe(empresa, ano);
     if (gravado.length) {
       const porId = new Map(mod.linhas.map((l) => [l.id, l]));
@@ -79,6 +80,12 @@
     base.linhas.sort((a, b) => (ordem.get(a.seccao + "|" + a.rubrica) ?? 9999) - (ordem.get(b.seccao + "|" + b.rubrica) ?? 9999) || a.linha.localeCompare(b.linha));
     return base;
   }
+  // % conciliado por mês (empresa ou Grupo) e meses que servem de base à previsão
+  function coberturaDe(empresa, meses) {
+    const cob = dadosBase().cobertura, out = {};
+    for (const m of meses) { let t = 0, c = 0; cob.forEach((o, k) => { const [e, ym] = k.split("|"); if (ym === m && (!empresa || e === empresa)) { t += o.total; c += o.conciliado; } }); out[m] = t ? Math.round((c / t) * 1000) / 10 : null; }
+    return out;
+  }
   function modeloActual() { return opc.empresa ? modeloEmpresa(opc.empresa) : modeloConsolidado(); }
   function saldoInicial(mod) {
     const liq = dadosBase().liquidez; if (!liq) return null;
@@ -108,19 +115,23 @@
     const anoAct = new Date().getFullYear(), anos = [anoAct + 1, anoAct];
     $("orc-ano").replaceChildren(...anos.map((a) => new Option(a === anoAct + 1 ? a + " (orçamento)" : a + " (realizado + previsão)", String(a))));
     if (!anos.includes(Number(opc.ano))) opc.ano = anoAct + 1;
-    $("orc-ano").value = String(opc.ano); $("orc-crescimento").value = opc.crescimento;
+    $("orc-ano").value = String(opc.ano); $("orc-crescimento").value = opc.crescimento; $("orc-minconc").value = opc.minConc;
     const mod = modeloActual();
     if (!mod) { el.innerHTML = '<p class="note">Sem movimentos para calcular o orçamento.</p>'; return; }
     const meses = mod.meses, t = O.totais(mod, "auto"), si = saldoInicial(mod);
     const desdeSaldo = O.somaMes(mod.corte, 1), saldo = si !== null ? O.saldoProjectado(mod, si, desdeSaldo < meses[0] ? meses[0] : desdeSaldo) : null;
     // Cabeçalho de estado
-    const cob = mod.cobertura || {};
     const est = mod.estado, pend = !mod.consolidado && (pendentes.get(chavePend(mod.empresa)) || new Map()).size;
+    const base = O.mesesBase(d.cobertura, Number(opc.minConc) || 0), empsVer = mod.consolidado ? mod.empresasIncluidas : [mod.empresa];
+    const infoBase = empsVer.map((e) => { const b = [...(base.get(e) || [])].filter((x) => x <= mod.corte).sort(); return e + ": " + (b.length ? b.length + " mês(es) — " + b.map((x) => MES3[Number(x.slice(5)) - 1] + "/" + x.slice(2, 4)).join(", ") : "nenhum"); }).join(" · ");
+    const poucos = empsVer.some((e) => [...(base.get(e) || [])].length < 3);
     const semCat = d.factos.filter((f) => (!opc.empresa || f.empresa === opc.empresa) && f.linha === "Sem categoria").reduce((s, f) => s + f.valor, 0);
     const semEmp = d.factos.filter((f) => f.empresa === "Sem empresa").reduce((s, f) => s + f.valor, 0);
     $("orc-estado").innerHTML = '<span class="orc-chip ' + (est ? (est.estado === "Aprovado" ? "ok" : "rasc") : "novo") + '">' + (mod.consolidado ? "Consolidado de " + mod.empresasIncluidas.length + " empresas" : est ? est.estado + (est.por ? " · " + esc(est.por) : "") + (est.quando ? " · " + esc(String(est.quando).slice(0, 16)) : "") : "Ainda não gravado") + "</span>"
       + (pend ? '<span class="orc-chip rasc">' + pend + " ajuste(s) por gravar</span>" : "")
-      + '<span class="note"> Realizado até ' + esc(nomeMes(mod.corte)) + " · cobertura: saídas até " + esc(cob["Saída (Tesouraria)"] ? nomeMes(cob["Saída (Tesouraria)"]) : "—") + ", recebimentos até " + esc(cob["Recebimento (Tesouraria)"] ? nomeMes(cob["Recebimento (Tesouraria)"]) : "—") + ", extracto até " + esc(d.fimExtracto ? nomeMes(d.fimExtracto) : "—") + ". Depois disso a previsão usa o histórico até essa data.</span>"
+      + '<span class="note"> Meses até ' + esc(nomeMes(mod.corte)) + " com o realizado conciliado; extracto importado até " + esc(d.fimExtracto ? nomeMes(d.fimExtracto) : "—") + ".</span>"
+      + '<p class="note orc-base"><strong>Só entra o que está conciliado.</strong> Meses com pelo menos ' + esc(opc.minConc) + "% conciliado servem de base à previsão — " + esc(infoBase) + ".</p>"
+      + (poucos ? '<p class="note orc-aviso">Poucos meses conciliados: a previsão fica pouco fiável. Concilie mais meses (Conciliação Bancária) para a previsão melhorar.</p>' : "")
       + (semCat > 0 ? '<p class="note orc-aviso">' + esc(mt(semCat)) + " em despesas sem categoria (ficam em «OUTROS FSE · Sem categoria»): classifique-as nos Lançamentos para um orçamento mais fiel.</p>" : "")
       + (semEmp > 0 && !opc.empresa ? '<p class="note orc-aviso">' + esc(mt(semEmp)) + " sem empresa identificada: não entram no consolidado.</p>" : "");
     const soLeitura = mod.consolidado || Number(opc.ano) <= anoAct; // o ano corrente é realizado + previsão; orçamenta-se o próximo
@@ -153,8 +164,10 @@
       h += '<tr class="orc-sec"><th colspan="' + (meses.length + 2) + '">SALDO DE TESOURARIA (previsto)</th></tr>';
       for (const [k, nome] of [["inicial", "Saldo inicial"], ["variacao", "Entradas − saídas"], ["final", "Saldo final"]]) h += '<tr class="orc-res"><th>' + nome + "</th>" + meses.map((m) => '<td class="num' + (saldo[m] && saldo[m][k] < 0 ? " neg" : "") + '">' + (saldo[m] ? n0(saldo[m][k]) : "") + "</td>").join("") + "<td></td></tr>";
     }
+    const cobM = coberturaDe(mod.consolidado ? "" : mod.empresa, meses), baseE = mod.consolidado ? null : (base.get(mod.empresa) || new Set());
+    h += '<tr class="orc-sec"><th colspan="' + (meses.length + 2) + '">CONCILIAÇÃO</th></tr><tr class="orc-res"><th>% conciliado no mês' + (baseE ? " (✓ = base da previsão)" : "") + "</th>" + meses.map((m) => '<td class="num' + (cobM[m] !== null && cobM[m] < (Number(opc.minConc) || 0) ? " neg" : "") + '">' + (cobM[m] === null ? "—" : String(cobM[m]).replace(".", ",") + "%" + (baseE && baseE.has(m) ? " ✓" : "")) + "</td>").join("") + "<td></td></tr>";
     h += "</tbody></table>";
-    el.innerHTML = '<div class="table-wrap orc-wrap">' + h + '</div><p class="note">O realizado confere com o extracto: nos meses com extracto completo, o que o banco mostra e a Tesouraria não registou aparece em «Saídas/Entradas do extracto sem registo na Tesouraria» (transferências entre contas do Grupo excluídas).' + (mod.consolidado ? " No consolidado, pagamentos e recebimentos entre empresas do Grupo não contam." : "") + '</p><p class="note">Clique numa rubrica para ver as linhas e numa linha para ver o histórico, o método de previsão e ajustar. Células a azul: previsão/orçamento; normais: realizado (com % do orçamento quando difere mais de 10%). Saldo inicial: liquidez actual das contas' + (mod.consolidado ? " do Grupo" : " da empresa") + " (Gestão Financeira).</p>";
+    el.innerHTML = '<div class="table-wrap orc-wrap">' + h + '</div><p class="note">Realizado = movimentos do banco conciliados, classificados pelo documento ligado (saída, recibo, salários do RH, VD/TPA), mais os encargos bancários (justificados pela natureza). O que não está conciliado não entra.' + (mod.consolidado ? " No consolidado, pagamentos e recebimentos entre empresas do Grupo não contam." : "") + '</p><p class="note">Clique numa rubrica para ver as linhas e numa linha para ver o histórico, o método de previsão e ajustar. Células a azul: previsão/orçamento; normais: realizado (com % do orçamento quando difere mais de 10%). Saldo inicial: liquidez actual das contas' + (mod.consolidado ? " do Grupo" : " da empresa") + " (Gestão Financeira).</p>";
     el.querySelectorAll("[data-orc-rubrica]").forEach((tr) => tr.addEventListener("click", () => { const k = tr.dataset.orcRubrica; abertas.has(k) ? abertas.delete(k) : abertas.add(k); desenhar(); }));
     el.querySelectorAll("[data-orc-linha]").forEach((tr) => tr.addEventListener("click", () => abrirLinha(tr.dataset.orcLinha)));
     if (linhaAberta) abrirLinha(linhaAberta, true);
@@ -263,6 +276,7 @@
   $("orc-empresa").addEventListener("change", (e) => { opc.empresa = e.target.value; guardarOpc(); linhaAberta = null; $("orc-ficha").hidden = true; desenhar(); });
   $("orc-ano").addEventListener("change", (e) => { opc.ano = Number(e.target.value); guardarOpc(); linhaAberta = null; $("orc-ficha").hidden = true; desenhar(); });
   $("orc-crescimento").addEventListener("change", (e) => { opc.crescimento = Number(e.target.value) || 0; guardarOpc(); desenhar(); });
+  $("orc-minconc").addEventListener("change", (e) => { opc.minConc = Math.max(0, Math.min(100, Number(e.target.value) || 0)); guardarOpc(); desenhar(); });
   $("orc-gravar").addEventListener("click", () => gravar(modeloActual()?.estado?.estado === "Aprovado" ? "Aprovado" : "Rascunho"));
   $("orc-aprovar").addEventListener("click", () => gravar("Aprovado"));
   $("orc-exportar").addEventListener("click", exportar);
