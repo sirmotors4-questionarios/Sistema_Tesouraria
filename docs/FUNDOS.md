@@ -8,12 +8,20 @@ Réplica do modo **Fundo** do formulário *Despachos* do Excel da Tesouraria, co
 |---|---|---|
 | Entrega ao gestor | `Lançamentos`: categoria «Fundo Maneio», Status Pago, gestor em «Requisitado Por» | Despesas / despachos (como hoje) |
 | Fundo | `Lançamentos`: «ID Fundo» (FND-<primeiro nome do gestor>-NNNN) e «Estado Fundo» (Aberto / Fechado) | `base.fundo` → `fundo.gravar` |
+| Pagamento da despesa | `Lançamentos`: Status **Pago**, «F. de Pagamento» = «Fundo de Maneio», «Ref. Pagamento» = ID Fundo, Valor_Pago = Valor (sem data de saída: não sai do banco) | idem |
 | Despesas do fundo | `Lançamentos` com o mesmo «ID Fundo» | idem |
 | Controlo (prestação de contas, verificação, override, reposição) | `tbl_FundosCiclos` (folha BM_FundosCiclos, nova) | idem |
 | Documento de cada despesa | `tbl_FundosDocumentos` (folha BM_FundosDocumentos, nova) | idem |
 | Tolerância | `tblConfiguracoes` «Fundo_Tolerancia_MZN» (zero por omissão) | `base.configurar` |
 
-Em `Lançamentos` só se escrevem os **valores** de «ID Fundo», «Estado Fundo» e, ao fechar, «Status». A estrutura não muda.
+Em `Lançamentos` só se escrevem **valores** de colunas existentes (e linhas novas: despesa registada no fundo e
+requisição de reposição). A estrutura não muda.
+
+### Porque a despesa de fundo é «Pago» (e não «Pendente»)
+O gestor pagou-a com o dinheiro entregue, que já saiu do banco na entrega. «Pendente» quer dizer «por aprovar e pagar»:
+fazia o resto do sistema (despachos, previsão, compromissos, folhas do Excel filtradas por Status) contá-la como dívida.
+O que fica por fazer é a **justificação** — documento válido e verificação — e isso vive em «Estado Fundo» e no controlo.
+Retirar a despesa do fundo devolve-a a Pendente (limpa o meio e a referência). Fechar e reabrir mudam só «Estado Fundo».
 
 ## Fluxo (igual ao formulário, sem lacunas)
 0. **Por pagar** (cinzento) — entrega «Fundo Maneio» ainda Pendente / Aguardando Saída: segue o ciclo normal (Despachos →
@@ -24,11 +32,11 @@ Em `Lançamentos` só se escrevem os **valores** de «ID Fundo», «Estado Fundo
    como no formulário, **sem nº de requisição** (opção para mostrar também as que têm). Avisos: outra empresa, anterior
    à entrega. Código FND-<Gestor>-NNNN atribuído pelo script. Saldo = entregue − despesas.
 3. **Aberto** (laranja) — «Editar despesas» junta ou retira; «Registar despesa» cria a despesa já dentro do fundo
-   (nova linha em Lançamentos, Pendente, com o documento). Documentos, prestação de contas, verificação, override.
-4. **Fechar** (verde) — «Estado Fundo» Fechado e Status Pago em todas as linhas. Opção: criar a **requisição de
+   (nova linha em Lançamentos, paga pelo fundo, com o documento). Documentos, prestação de contas, verificação, override.
+4. **Fechar** (verde) — «Estado Fundo» Fechado em todas as linhas (despesas antigas ainda Pendentes ficam pagas pelo fundo). Opção: criar a **requisição de
    reposição** (novo «Fundo Maneio» Pendente para o mesmo gestor, pelo valor justificado) que segue para despacho e,
    paga, volta a aparecer como entrega por abrir.
-5. **Reabrir** — com motivo; as despesas voltam a Pendente, as entregas ficam pagas.
+5. **Reabrir** — com motivo; volta «Estado Fundo» Aberto (as despesas continuam pagas pelo fundo).
 
 Entregas de um fundo: os «Fundo Maneio» com nº de despacho (a inicial e os reforços). Um «Fundo Maneio» sem despacho
 dentro de um fundo antigo do formulário é uma despesa.
@@ -37,7 +45,7 @@ dentro de um fundo antigo do formulário é uma despesa.
 - **Despachos / Pagamentos e Saídas / Regularizar**: uma despesa de fundo nunca é oferecida nem aceite (o script recusa)
   — evita pagar duas vezes (pelo fundo e pelo banco).
 - **Gestão**: despesas de fundo não são compromissos por pagar nem entram na previsão de saídas.
-- **Conformidade**: despesas de fundo fora de L3/L4/L6/L7/D1; regras novas F1 (entrega por abrir > 15 dias), F2 (fundo
+- **Conformidade**: despesas pagas pelo fundo (ID Fundo ou meio «Fundo de Maneio») fora de L3/L4/L6/L7/D1; regras novas F1 (entrega por abrir > 15 dias), F2 (fundo
   aberto > 45 dias sem prestação de contas), F3 (despesa do fundo também despachada/paga pelo banco — crítico),
   F4 (despesa anterior à entrega), F5 (fechado por override).
 - **Despesas**: o estado mostra o fundo (ex.: «Pendente · FND-Ana-0002»).

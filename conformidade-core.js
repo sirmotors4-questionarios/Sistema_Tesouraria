@@ -80,7 +80,7 @@
     const {registos = [], pagamentos = [], movimentos = [], conciliacao = [], contas = [], despachos = [], saldosMapa = [], hoje, classificar = () => null, fundosCiclos = []} = base;
     // Despesas pagas por um fundo de maneio: não passam por despacho nem pelo banco (regras próprias F*)
     const ehFundoMan = (r) => /^fundo( de)? maneio/.test(chave(r.categoria));
-    const doFundo = (r) => !!texto(r.idFundo) && !ehFundoMan(r);
+    const doFundo = (r) => (!!texto(r.idFundo) && !ehFundoMan(r)) || /^fundo( de)? maneio$/.test(chave(r.meio));
     const de = base.de || "0000", ate = base.ate || "9999";
     const noPer = (d) => !!d && d >= de && d <= ate;
     // Início do sistema: a primeira requisição registada. Movimentos bancários anteriores não se exigem documentados.

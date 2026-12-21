@@ -105,7 +105,7 @@
       const cands = F.candidatas(ctx().registos(), f, {comRequisicao: edicao.comRequisicao}), sel = edicao.ids;
       const linhas = f.despesas.map((d) => ({...d, requisitadoPor: d.registo.requisitadoPor, empresa: d.registo.empresa, requisicao: d.registo.requisicao})).concat(cands);
       const q = (edicao.busca || "").toLowerCase();
-      h += "<h4>" + (porAbrir ? "Criar fundo: escolha as despesas" : "Editar as despesas do fundo") + '</h4><p class="note">Marque as despesas que o gestor pagou com este dinheiro. Candidatas: lançamentos <b>Pendentes, sem despacho, sem outro fundo' + (edicao.comRequisicao ? "" : " e sem nº de requisição") + "</b> (como no formulário), primeiro as da mesma empresa e as requisitadas pelo gestor. Se a despesa ainda não existe, crie o fundo e use «Registar despesa».</p>"
+      h += "<h4>" + (porAbrir ? "Criar fundo: escolha as despesas" : "Editar as despesas do fundo") + '</h4><p class="note">Marque as despesas que o gestor pagou com este dinheiro: ficam <b>pagas pelo fundo</b> (meio «Fundo de Maneio»); as que retirar voltam a Pendente. Candidatas: lançamentos <b>Pendentes, sem despacho, sem outro fundo' + (edicao.comRequisicao ? "" : " e sem nº de requisição") + "</b> (como no formulário), primeiro as da mesma empresa e as requisitadas pelo gestor. Se a despesa ainda não existe, crie o fundo e use «Registar despesa».</p>"
         + '<div class="fm-controlo"><label class="fm-largo">Filtrar<input type="search" id="fm-cand-busca" placeholder="Fornecedor, categoria, empresa…" value="' + esc(edicao.busca || "") + '"></label><label class="fm-check"><input type="checkbox" id="fm-com-req"' + (edicao.comRequisicao ? " checked" : "") + "> Mostrar também as que têm nº de requisição</label></div>"
         + '<div class="table-wrap fm-cands"><table class="data-table"><thead><tr><th></th><th>Data</th><th>Fornecedor / descrição</th><th>Categoria</th><th>Empresa</th><th class="num">Valor</th></tr></thead><tbody>'
         + (linhas.filter((d) => sel.has(d.id) || !q || (d.fornecedor + " " + d.descricao + " " + d.categoria + " " + d.empresa + " " + (d.requisitadoPor || "")).toLowerCase().includes(q)).slice(0, 300)
@@ -137,7 +137,7 @@
             + '<label>Fornecedor<input type="text" name="Fornecedor" required list="fm-forns"></label><label>Categoria<input type="text" name="Categoria" required list="fm-cats"></label>'
             + '<label>Valor (MT)<input type="number" name="Valor" required min="0.01" step="0.01"></label><label class="fm-largo">Descrição<input type="text" name="Descrição"></label><label>Documento<input type="text" name="Documento" placeholder="FT / VD / recibo nº"></label>'
             + '</div><datalist id="fm-cats">' + cats.map((x) => '<option value="' + esc(x) + '">').join("") + '</datalist><datalist id="fm-forns">' + forns.slice(0, 800).map((x) => '<option value="' + esc(x) + '">').join("") + "</datalist>"
-            + '<p class="note">Fica em Lançamentos como despesa Pendente deste fundo (não se despacha). O gestor é ' + esc(f.gestor) + '.</p><div class="fm-botoes"><button type="submit" class="btn btn-primary">Registar</button><button type="button" class="btn" data-fm-acc="cancelar-nova">Cancelar</button></div></form>';
+            + '<p class="note">Fica em Lançamentos como despesa <b>paga pelo fundo</b> (Status Pago, meio «Fundo de Maneio», referência ' + esc(f.id) + '); não se despacha. O gestor é ' + esc(f.gestor) + '.</p><div class="fm-botoes"><button type="submit" class="btn btn-primary">Registar</button><button type="button" class="btn" data-fm-acc="cancelar-nova">Cancelar</button></div></form>';
         }
         // Controlo do Sistema Central
         h += '<h4>Prestação de contas e verificação</h4><div class="fm-controlo">'
@@ -151,7 +151,7 @@
           + '<label class="fm-check"><input type="checkbox" id="fm-ov"' + (String(c.Override_Reposicao) === "Sim" ? " checked" : "") + "> Autorizar override</label>"
           + '<label>Motivo<input type="text" id="fm-ov-motivo" value="' + esc(c.Motivo_Override_Reposicao || "") + '"></label><label>Autorizado por<input type="text" id="fm-ov-por" value="' + esc(c.Autorizado_Por || "") + '"></label>'
           + '<button type="button" class="btn" data-fm-acc="gravar-override">Gravar override</button></details>'
-          + '<h4>Fechar o fundo</h4><p class="note">' + (f.podeFechar ? (f.apto ? "✓ Apto: pode fechar." : "✓ Apto por override.") : "Ainda não pode fechar: " + esc(f.motivoNaoApto) + ".") + " Fechar põe «Estado Fundo» Fechado e Status Pago em todas as linhas do fundo.</p>"
+          + '<h4>Fechar o fundo</h4><p class="note">' + (f.podeFechar ? (f.apto ? "✓ Apto: pode fechar." : "✓ Apto por override.") : "Ainda não pode fechar: " + esc(f.motivoNaoApto) + ".") + " Fechar põe «Estado Fundo» Fechado (as despesas já estão pagas pelo fundo desde que entraram).</p>"
           + '<label class="fm-check"><input type="checkbox" id="fm-repor"' + (f.justificado > 0 ? " checked" : " disabled") + "> Criar a requisição de reposição (" + esc(mt(f.justificado)) + ", Pendente, para despachar ao mesmo gestor)</label>"
           + '<div class="fm-botoes"><button type="button" class="btn btn-primary" data-fm-acc="fechar-fundo"' + (f.podeFechar ? "" : " disabled") + ">Fechar fundo</button></div>";
       } else {
@@ -247,11 +247,11 @@
     if (acc === "fechar-fundo") {
       const repor = $("fm-repor").checked;
       if (sujo && !confirm("Há documentos alterados e não gravados: não contam para o fecho. Continuar?")) return;
-      if (!confirm("Fechar o fundo " + f.id + "?\n\nTodas as linhas ficam com Estado Fundo «Fechado» e Status «Pago»." + (repor ? "\nCria-se a requisição de reposição de " + mt(f.justificado) + " (Pendente)." : ""))) return;
+      if (!confirm("Fechar o fundo " + f.id + "?\n\nTodas as linhas ficam com Estado Fundo «Fechado»." + (repor ? "\nCria-se a requisição de reposição de " + mt(f.justificado) + " (Pendente)." : ""))) return;
       return enviar({accao: "fechar", id_fundo: f.id, reposicao: repor && f.justificado > 0});
     }
     if (acc === "reabrir") {
-      const motivo = (prompt("Motivo da reabertura do fundo " + f.id + " (fica registado). As despesas voltam a Pendente.") || "").trim();
+      const motivo = (prompt("Motivo da reabertura do fundo " + f.id + " (fica registado).") || "").trim();
       if (motivo.length < 5) { if (motivo) st.textContent = "Motivo demasiado curto."; return; }
       return enviar({accao: "reabrir", id_fundo: f.id, motivo});
     }

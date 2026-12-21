@@ -883,13 +883,15 @@ function upsert(workbook: ExcelScript.Workbook, nome: string, registos: Registo[
 
 // ---------- Fundos de maneio ----------
 // Como o formulário Despachos → Fundo: um fundo nasce de um lançamento «Fundo Maneio» já pago (a entrega ao gestor,
-// «Requisitado Por»); as despesas do fundo são lançamentos pendentes sem requisição de despacho que ficam com o mesmo
-// «ID Fundo» (FND-<primeiro nome do gestor>-NNNN) e «Estado Fundo» Aberto. Um fundo pode ter reforços (outra entrega
-// «Fundo Maneio» paga). Entrega = lançamento «Fundo Maneio» que passou por despacho (saiu do banco); um «Fundo Maneio»
-// sem despacho dentro do fundo é uma despesa (fundos antigos). Fechar põe Estado Fundo Fechado e Status Pago em todas as
-// linhas; reabrir (com motivo) devolve as despesas a Pendente. Em Lançamentos só se escrevem valores de «ID Fundo»,
-// «Estado Fundo», «Status» e «Requisitado Por» (entrega sem gestor), e acrescentam-se linhas novas (despesas registadas
-// no fundo e a requisição de reposição). Controlo do Sistema Central em tbl_FundosCiclos / tbl_FundosDocumentos.
+// «Requisitado Por»); as despesas do fundo são lançamentos pendentes sem despacho que ficam com o mesmo «ID Fundo»
+// (FND-<primeiro nome do gestor>-NNNN) e «Estado Fundo» Aberto. Uma despesa de fundo está PAGA (o gestor pagou-a com o
+// dinheiro entregue, que já saiu do banco): ao entrar no fundo fica Status Pago, «F. de Pagamento» «Fundo de Maneio»,
+// «Ref. Pagamento» = ID Fundo, Valor_Pago = Valor (sem data de saída nem pagamento bancário). O que fica por fazer é a
+// justificação (documento e verificação), em «Estado Fundo» e no controlo. Retirar do fundo devolve-a a Pendente.
+// Um fundo pode ter reforços (outra entrega «Fundo Maneio» paga). Entrega = «Fundo Maneio» que passou por despacho; um
+// «Fundo Maneio» sem despacho dentro de um fundo antigo é uma despesa. Fechar / reabrir mudam só «Estado Fundo».
+// Em Lançamentos só se escrevem valores de colunas existentes e acrescentam-se linhas (despesa registada no fundo e
+// requisição de reposição). Controlo do Sistema Central em tbl_FundosCiclos / tbl_FundosDocumentos.
 // Accões («accao»): gravar, reforco, gestor, nova_despesa, documentos, controlo, fechar, reabrir. Tudo no tbl_log.
 const MESES_PT = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codigo: string; mensagem: string } {
@@ -901,6 +903,8 @@ function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codi
   const SIM = (v: unknown) => /^sim$/i.test(texto(v));
   const norm = (v: unknown) => texto(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ");
   const ehFundo = (cat: unknown) => /^fundo( de)? maneio/.test(norm(cat));
+  const MEIO = "Fundo de Maneio";
+  const pagaPeloFundo = (id: string, valor: unknown): Registo => ({ Status: "Pago", "F. de Pagamento": MEIO, "Ref. Pagamento": id, Valor_Pago: Number(valor) || 0, Valor_Pendente: 0 });
   const tl = abrir(workbook, "Lançamentos", false);
   if (typeof tl === "string" || !tl) return erro("ESTRUTURA", tl ? String(tl) : "A tabela Lançamentos não existe no livro.");
   for (const c of ["ID_Despesa", "Categoria", "Status", "ID Fundo", "Estado Fundo", "Requisitado Por"]) if (tl.cab.indexOf(c) < 0) return erro("ESTRUTURA", "Lançamentos sem a coluna «" + c + "».");
@@ -990,9 +994,13 @@ function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codi
     if (r.erros.length) return erro("VALIDACAO", r.erros.slice(0, 5).join("; ") + (r.erros.length > 5 ? " (e mais " + (r.erros.length - 5) + ")" : ""));
     const quer = new Set(lista.concat(Array.from(entSet)));
     let saem = 0, entram = 0;
-    doFundo(id).forEach((i) => { if (!quer.has(L.id[i])) { mudar.set(L.id[i], { "ID Fundo": "", "Estado Fundo": "" }); saem++; lg("Lançamentos", L.id[i], "ID Fundo", id, "", "Retirar despesa do fundo de maneio"); } });
-    quer.forEach((d) => { const i = linhaDe.get(d) as number; if (L.fundo[i] === id && L.est[i]) return;
-      mudar.set(d, { "ID Fundo": id, "Estado Fundo": L.est[i] || "Aberto" }); if (!entSet.has(d)) entram++; lg("Lançamentos", d, "ID Fundo", L.fundo[i], id, entSet.has(d) ? "Criar fundo de maneio" : "Juntar despesa ao fundo de maneio"); });
+    doFundo(id).forEach((i) => { if (quer.has(L.id[i])) return;
+      mudar.set(L.id[i], { "ID Fundo": "", "Estado Fundo": "", Status: "Pendente", "F. de Pagamento": "", "Ref. Pagamento": "", Valor_Pago: 0, Valor_Pendente: Number(L.val[i]) || 0 }); saem++;
+      lg("Lançamentos", L.id[i], "ID Fundo", id + " / Pago", "/ Pendente", "Retirar despesa do fundo de maneio"); });
+    quer.forEach((d) => { const i = linhaDe.get(d) as number, ent = entSet.has(d);
+      if (L.fundo[i] === id && L.est[i] && (ent || L.sta[i] === "Pago")) return;
+      mudar.set(d, ent ? { "ID Fundo": id, "Estado Fundo": L.est[i] || "Aberto" } : { "ID Fundo": id, "Estado Fundo": L.est[i] || "Aberto", ...pagaPeloFundo(id, L.val[i]) }); if (!ent) entram++;
+      lg("Lançamentos", d, "ID Fundo", L.fundo[i] + (ent ? "" : " / " + L.sta[i]), id + (ent ? "" : " / Pago (Fundo de Maneio)"), ent ? "Criar fundo de maneio" : "Juntar despesa ao fundo de maneio (paga pelo fundo)"); });
     escrever();
     const total = lista.reduce((t, d) => t + cent(L.val[linhaDe.get(d) as number]), 0), entregue = ents.reduce((t, i) => t + cent(L.val[i]), 0);
     const reg = resumoCiclo(id, ents);
@@ -1015,8 +1023,7 @@ function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codi
   if (accao === "reabrir") {
     if (!fechado) return erro("OK", "O fundo " + id + " já está aberto.");
     if (texto(p.motivo).length < 5) return erro("VALIDACAO", "Indique o motivo da reabertura.");
-    ls.forEach((i) => { mudar.set(L.id[i], entSet.has(i) ? { "Estado Fundo": "Aberto" } : { "Estado Fundo": "Aberto", Status: "Pendente" });
-      lg("Lançamentos", L.id[i], "Estado Fundo", "Fechado / " + L.sta[i], "Aberto / " + (entSet.has(i) ? L.sta[i] : "Pendente"), "Reabrir fundo de maneio", texto(p.motivo)); });
+    ls.forEach((i) => { mudar.set(L.id[i], { "Estado Fundo": "Aberto" }); lg("Lançamentos", L.id[i], "Estado Fundo", "Fechado", "Aberto", "Reabrir fundo de maneio", texto(p.motivo)); });
     escrever();
     const res = upsert(workbook, "tbl_FundosCiclos", [{ ...resumoCiclo(id, ents), Data_Fecho: "", Fechado_Por: "" }]);
     if (res.erro) return erro("ESTRUTURA", res.erro);
@@ -1049,7 +1056,7 @@ function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codi
     if (!texto(d.Fornecedor) || !texto(d.Categoria)) return erro("VALIDACAO", "Indique o fornecedor e a categoria.");
     if (ehFundo(d.Categoria)) return erro("VALIDACAO", "A categoria de uma despesa do fundo não pode ser «Fundo Maneio».");
     const nova = novoLancamento({ Data: data, Empresa: texto(d.Empresa) || empresa, Sector: texto(d.Sector), Categoria: texto(d.Categoria), "Tipo de Custo": texto(d["Tipo de Custo"]) || "Custos Variáveis",
-      "Requisitado Por": gestor, Fornecedor: texto(d.Fornecedor), "Descrição": texto(d["Descrição"]) || texto(d.Categoria), Valor: v, Status: "Pendente", "ID Fundo": id, "Estado Fundo": "Aberto",
+      "Requisitado Por": gestor, Fornecedor: texto(d.Fornecedor), "Descrição": texto(d["Descrição"]) || texto(d.Categoria), Valor: v, "ID Fundo": id, "Estado Fundo": "Aberto", ...pagaPeloFundo(id, v),
       Obs: "Despesa paga pelo fundo de maneio " + id + " (registada no site)" });
     lg("Lançamentos", nova, "Despesa", "", texto(d.Fornecedor) + " · " + v + " · " + id, "Registar despesa do fundo de maneio");
     if (texto(d.Documento)) {
@@ -1129,8 +1136,9 @@ function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codi
   if (accao === "fechar") {
     const a = aptidao(ciclo);
     if (!a.apto && !a.override) return erro("VALIDACAO", "O fundo " + id + " não está apto para fechar (" + a.motivo + "). Conclua-o ou registe um override com motivo e quem autorizou.");
-    ls.forEach((i) => { mudar.set(L.id[i], { "Estado Fundo": "Fechado", Status: "Pago" }); });
-    ls.forEach((i) => lg("Lançamentos", L.id[i], "Estado Fundo", L.est[i] + " / " + L.sta[i], "Fechado / Pago", "Fechar fundo de maneio", a.apto ? "" : "override: " + texto(ciclo.Motivo_Override_Reposicao)));
+    // Só muda «Estado Fundo»; despesas antigas ainda Pendentes (do formulário) ficam pagas pelo fundo
+    ls.forEach((i) => { const antiga = !entSet.has(i) && L.sta[i] !== "Pago"; mudar.set(L.id[i], antiga ? { "Estado Fundo": "Fechado", ...pagaPeloFundo(id, L.val[i]) } : { "Estado Fundo": "Fechado" });
+      lg("Lançamentos", L.id[i], "Estado Fundo", L.est[i] + (antiga ? " / " + L.sta[i] : ""), "Fechado" + (antiga ? " / Pago (Fundo de Maneio)" : ""), "Fechar fundo de maneio", a.apto ? "" : "override: " + texto(ciclo.Motivo_Override_Reposicao)); });
     escrever();
     const reg: Registo = { ...resumoCiclo(id, ents), Data_Fecho: quando.slice(0, 10), Fechado_Por: utilizador };
     // Reposição (fundo fixo): nova requisição «Fundo Maneio» Pendente para o mesmo gestor, pelo valor justificado; segue
@@ -1149,7 +1157,7 @@ function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codi
     const res = upsert(workbook, "tbl_FundosCiclos", [reg]);
     if (res.erro) return erro("ESTRUTURA", res.erro);
     registarLog(workbook, log); r.alterados = ls.length; r.estado = "Fechado"; r.novos = repos ? 1 : 0;
-    return erro("OK", "Fundo " + id + " fechado" + (a.apto ? "" : " por override") + " (" + ls.length + " lançamento(s) com Status Pago)" + (repos ? "; requisição de reposição criada (Pendente, para despachar)." : "."));
+    return erro("OK", "Fundo " + id + " fechado" + (a.apto ? "" : " por override") + " (" + ls.length + " lançamento(s))" + (repos ? "; requisição de reposição criada (Pendente, para despachar)." : "."));
   }
   return erro("PEDIDO_INVALIDO", "accao deve ser gravar, reforco, gestor, nova_despesa, documentos, controlo, fechar ou reabrir.");
 }
