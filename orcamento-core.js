@@ -235,7 +235,10 @@
         // ainda não gastou fica em «Fundo de maneio por justificar»
         const fundo = texto(r.idFundo);
         if (fundo && /fundo( de)? maneio/.test(chave(r.categoria))) {
-          const ds = (despesasPorFundo.get(fundo) || []).filter((d) => d !== r), gasto = ds.reduce((t, d) => t + Math.abs(num(d.valor)), 0), k = gasto > v ? v / gasto : 1;
+          // Com reforços, as despesas repartem-se pelas entregas (cada entrega leva a sua parte)
+          const todas = despesasPorFundo.get(fundo) || [], fm = todas.filter((d) => /fundo( de)? maneio/.test(chave(d.categoria))), comDes = fm.filter((d) => texto(d.despacho));
+          const entregas = comDes.length ? comDes : fm.slice(0, 1), totEnt = entregas.reduce((t, d) => t + Math.abs(num(d.valor)), 0) || v, parte = Math.abs(num(r.valor)) / totEnt || 1;
+          const ds = todas.filter((d) => !entregas.includes(d)), gasto = ds.reduce((t, d) => t + Math.abs(num(d.valor)), 0) * parte, k = parte * (gasto > v ? v / gasto : 1);
           const emp = empresaOficial(r.empresa, oficiais) !== "Sem empresa" ? empresaOficial(r.empresa, oficiais) : empConc;
           for (const d of ds) { const cd = classificarSaida(d, ""); const vd = r2(Math.abs(num(d.valor)) * k); if (!cd.seccao || !vd) continue;
             out.push({...b, empresa: empresaOficial(d.empresa, oficiais) !== "Sem empresa" ? empresaOficial(d.empresa, oficiais) : emp, valor: vd, fonte: "Conciliado (fundo de maneio " + fundo + ")", regularidade: texto(d.regularidade), tipoCusto: texto(d.tipoCusto), contraparte: texto(d.fornecedor) || fundo, ...cd}); }
