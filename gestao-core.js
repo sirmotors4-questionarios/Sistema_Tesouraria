@@ -228,7 +228,16 @@
    *  - saídas: em cada semana, o maior entre o ritmo corrente (média semanal das saídas das últimas 12 semanas) e os
    *    compromissos já despachados previstos para essa semana — os despachos fazem parte do ritmo, não se somam;
    *  - pendentes (opcional): P1–P3 nas semanas 1–4, as restantes repartidas pelas semanas 5–13. */
-  function previsao({liquidezHoje, porSair = [], pendentes = [], saidas = [], entradas = [], registos = [], hoje, semanas = 13, incluirPendentes = false, incluirAntigos = false, empresa = "", evolucao = null}) {
+  /* prestacoes: prestações de empréstimos por pagar ({data, valor, empresa}) — saídas certas na semana do vencimento
+   * (as vencidas na semana 1). Os compromissos e pendentes de empréstimos/financiamento saem da previsão quando há plano
+   * (o plano é a fonte: não se contam duas vezes). */
+  function previsao({liquidezHoje, porSair = [], pendentes = [], saidas = [], entradas = [], registos = [], hoje, semanas = 13, incluirPendentes = false, incluirAntigos = false, empresa = "", evolucao = null, prestacoes = []}) {
+    if (prestacoes.length) {
+      const deCredito = (r) => /emprestimo|financiamento|prestac[a-z]* banc/.test(chave((r && (r.categoria + " " + r.descricao)) || ""));
+      const reg = new Map((registos || []).map((r) => [texto(r.idDocumento), r]));
+      porSair = porSair.filter((i) => !deCredito(reg.get(texto(i.idDespesa))));
+      pendentes = pendentes.filter((r) => !deCredito(r));
+    }
     const f = (e) => !empresa || e === empresa;
     const inicio = Array.from({length: semanas}, (_, k) => addDias(hoje, 7 * k));
     const idxSemana = (d) => Math.max(0, Math.min(semanas - 1, Math.floor(dias(d, hoje) / 7)));
@@ -250,7 +259,8 @@
     let fonteEntradas = "entradas implícitas nos saldos do mapa (média de 12 semanas)", entradaSem = entradaSemanal;
     const ha12 = evolucao && !empresa ? evolucao.filter((e) => e.data <= addDias(hoje, -84)).pop() || evolucao[0] : null;
     if (ha12 && ha12.contas) { entradaSem = r2(Math.max(0, (liquidezHoje - ha12.total + sai12) / 12)); fonteEntradas = "variação da liquidez + saídas das últimas 12 semanas"; }
-    const linhas = inicio.map((d, k) => ({semana: k + 1, inicio: d, entradas: entradaSem, compromissos: 0, correntes: 0, pendentes: 0}));
+    const linhas = inicio.map((d, k) => ({semana: k + 1, inicio: d, entradas: entradaSem, compromissos: 0, correntes: 0, pendentes: 0, emprestimos: 0}));
+    for (const x of prestacoes.filter((y) => f(y.empresa) && y.data <= addDias(hoje, 7 * semanas - 1))) linhas[x.data < hoje ? 0 : idxSemana(x.data)].emprestimos += num(x.valor);
     // Compromissos com mais de 90 dias à espera ficam de fora por omissão (provavelmente desactualizados)
     const antigos = porSair.filter((x) => f(x.empresa) && (x.diasEspera || 0) > 90);
     for (const i of porSair.filter((x) => f(x.empresa) && (incluirAntigos || (x.diasEspera || 0) <= 90))) linhas[idxSemana(addDias(i.dataReferencia || hoje, atraso))].compromissos += i.valor;
@@ -262,14 +272,14 @@
     }
     let saldo = liquidezHoje;
     for (const l of linhas) {
-      l.compromissos = r2(l.compromissos); l.pendentes = r2(l.pendentes);
+      l.compromissos = r2(l.compromissos); l.pendentes = r2(l.pendentes); l.emprestimos = r2(l.emprestimos);
       l.correntes = r2(Math.max(0, saidaSemanal - l.compromissos));
-      l.saidas = r2(l.compromissos + l.correntes + l.pendentes);
+      l.saidas = r2(l.compromissos + l.correntes + l.pendentes + l.emprestimos);
       l.saldoInicial = r2(saldo); saldo = saldo + l.entradas - l.saidas; l.saldoFinal = r2(saldo);
     }
     const minimo = linhas.reduce((m, l) => (l.saldoFinal < m.saldoFinal ? l : m), linhas[0]);
     return {semanas: linhas, atraso, entradaSemanal: entradaSem, fonteEntradas, saidaSemanal, fixoSemanal, minimo, primeiraNegativa: linhas.find((l) => l.saldoFinal < 0) || null, saldoFinal: r2(saldo),
-      ultimaEntrada, incluirPendentes, incluirAntigos, antigos: {n: antigos.length, valor: r2(antigos.reduce((s, i) => s + i.valor, 0))}};
+      ultimaEntrada, incluirPendentes, incluirAntigos, emprestimos: r2(linhas.reduce((s, l) => s + l.emprestimos, 0)), antigos: {n: antigos.length, valor: r2(antigos.reduce((s, i) => s + i.valor, 0))}};
   }
 
   // ---------- FAC/TES ----------

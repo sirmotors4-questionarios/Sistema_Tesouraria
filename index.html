@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-MZ"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#114736"><title>Tesouraria | Grupo SIR</title><link rel="stylesheet" href="./styles.css?v=20261221-6"></head>
+<html lang="pt-MZ"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#114736"><title>Tesouraria | Grupo SIR</title><link rel="stylesheet" href="./styles.css?v=20261221-7"></head>
 <body><div class="shell"><aside class="sidebar"><div class="brand"><div class="symbol">S</div><div><b>GRUPO SIR</b><small>Sistema de Tesouraria</small></div></div><p class="side-caption">GESTÃO FINANCEIRA</p><nav aria-label="Menu principal">
 <div class="nav-group-label">VISÃO GERAL</div>
 <button data-view="dashboard" class="nav active">◫ <span>Painel Geral</span></button>
@@ -16,7 +16,7 @@
 <button data-view="cobrancas" class="nav">◷ <span>Cobranças</span></button>
 <div class="nav-group-label">BANCOS E CONTROLO</div>
 <button data-view="bancos" class="nav">▣ <span>Bancos e Extractos</span></button>
-<button data-view="conciliacao" class="nav">⇆ <span>Conciliação Bancária</span></button>
+<button data-view="conciliacao" class="nav">⇆ <span>Conciliação Bancária</span></button><button data-view="emprestimos" class="nav">⌂ <span>Empréstimos</span></button>
 <button data-view="documentos" class="nav">▤ <span>Documentação</span></button>
 <div class="nav-group-label">CONFIGURAÇÃO</div>
 <button data-view="cadastros" class="nav">▦ <span>Cadastros</span></button>
@@ -94,7 +94,10 @@
 <div class="panel"><div class="panel-head"><h3>Registo de extractos importados</h3><input type="search" id="bk-pesquisa" class="bm-pesquisa" placeholder="Nome, conta ou banco"></div>
 <div class="table-wrap"><table><thead><tr><th>Nome padronizado</th><th>Ficheiro original</th><th>Conta</th><th>Período</th><th>Formato</th><th class="num">No ficheiro</th><th class="num">Novos</th><th class="num">Já existiam</th><th>Estado</th><th>Importado em</th></tr></thead><tbody id="bk-extratos"></tbody></table></div>
 <p class="note" id="bk-nota"></p></div></section>
-<section id="conciliacao" class="view" aria-label="Conciliação Bancária"><aside id="conc-ficha" class="conc-ficha" hidden aria-label="Investigação do movimento" tabindex="-1"></aside><div class="section-top"><div><h2>Conciliação Bancária</h2><p>Importe o extracto, reveja os movimentos e confirme a correspondência com as saídas da Tesouraria.</p></div><span class="module-status" id="conc-modo">Leitura e revisão · não grava no Excel</span></div>
+<section id="emprestimos" class="view" aria-label="Empréstimos"><div class="section-top"><div><h2>Empréstimos e Financiamentos</h2><p>Empréstimos bancários, descobertos e empréstimos a colaboradores: plano de prestações (gerado ou do banco), pagamentos ligados ao extracto e às despesas, e o peso na liquidez.</p></div><div class="actions"><button type="button" class="btn btn-primary" id="em-novo">Novo empréstimo</button></div></div>
+<div class="panel"><div class="orc-filtros"><label>Estado<select id="em-estado"><option value="activos" selected>Activos (em curso e em atraso)</option><option value="Em atraso">Em atraso</option><option value="Liquidado">Liquidados</option><option value="Anulado">Anulados</option><option value="">Todos</option></select></label><label>Tipo<select id="em-tipo"><option value="">Todos</option></select></label><label>Empresa<select id="em-empresa"><option value="">Todas</option></select></label><label>Banco / contraparte<select id="em-banco"><option value="">Todos</option></select></label><label>Procurar<input type="search" id="em-busca" placeholder="Nº, banco, colaborador…"></label></div>
+<p class="note" id="em-status" role="status"></p><div class="orc-kpis" id="em-kpis"></div><div id="em-alertas"></div><div class="table-wrap" id="em-lista"></div></div>
+<aside id="em-ficha" class="conc-ficha em-ficha" hidden tabindex="-1" aria-label="Empréstimo"></aside></section><section id="conciliacao" class="view" aria-label="Conciliação Bancária"><aside id="conc-ficha" class="conc-ficha" hidden aria-label="Investigação do movimento" tabindex="-1"></aside><div class="section-top"><div><h2>Conciliação Bancária</h2><p>Importe o extracto, reveja os movimentos e confirme a correspondência com as saídas da Tesouraria.</p></div><span class="module-status" id="conc-modo">Leitura e revisão · não grava no Excel</span></div>
 <div class="panel" id="conc-estado-painel"><div class="panel-head"><h3>Mapa da conciliação <small class="note">por conta e mês</small></h3><span class="conc-mapa-filtros"><span class="conc-procurar"><input type="search" id="conc-procurar" placeholder="Procurar valor, nº de cheque, referência ou nome" aria-label="Procurar em extractos, documentos e conciliações"><select id="conc-procurar-margem" aria-label="Margem do valor"><option value="0">valor exacto</option><option value="1">± 1%</option><option value="5">± 5%</option></select><button type="button" class="btn" id="conc-procurar-ir">Procurar</button></span><label class="conc-mapa-ano">Natureza<select id="conc-estado-nat"><option value="">Todas (sem encargos)</option><option value="despesas">Despesas e pagamentos</option><option value="recebimentos">Recebimentos</option><option value="salarios">Salários</option><option value="fechos">Fechos TPA / VD</option><option value="encargos">Encargos bancários</option></select></label><label class="conc-mapa-ano">Ano<select id="conc-estado-ano"></select></label></span></div><div id="conc-procura-res" hidden></div><div id="conc-estado-mapa"><p class="note">Ligue a Tesouraria para ver o mapa.</p></div></div>
 <div class="panel conc-mes" id="conc-mes-painel" hidden></div>
 <div class="panel conc-passo"><div class="panel-head"><h3><span class="conc-num">1</span> Extracto bancário</h3><span class="note" id="conc-fonte"></span></div>
@@ -140,20 +143,20 @@
 <dialog id="dsp-ficha" class="dsp-dialog" aria-labelledby="dsp-ficha-titulo"><form method="dialog"><div class="dsp-ficha-cab"><div><small id="dsp-ficha-sub">REQUISIÇÃO</small><h3 id="dsp-ficha-titulo"></h3></div><button type="submit" class="dsp-fechar" aria-label="Fechar">×</button></div><div id="dsp-ficha-corpo"></div><div class="dialog-actions" id="dsp-ficha-accoes"></div></form></dialog>
 <dialog id="dsp-cores" class="dsp-dialog" aria-labelledby="dsp-cores-titulo"><form method="dialog"><div class="dsp-ficha-cab"><div><small>DEFINIÇÕES</small><h3 id="dsp-cores-titulo">Cor de cada empresa</h3></div><button type="submit" class="dsp-fechar" aria-label="Fechar">×</button></div><p class="note">A cor identifica a empresa em cada despesa dos despachos.</p><div id="dsp-cores-lista" class="dsp-cores-lista"></div><p class="note" id="dsp-cores-estado" role="status"></p><div class="dialog-actions"><button type="button" class="btn" id="dsp-cores-repor">Repor cores automáticas</button><button type="button" class="btn btn-primary" id="dsp-cores-gravar">Guardar cores</button></div></form></dialog>
 <div id="dsp-toast" class="dsp-toast" role="status" aria-live="polite" hidden></div>
-<script src="./carregamento.js?v=20261221-6"></script><script src="./utilizador.js?v=20261221-6"></script><script src="./config.js?v=20261221-6"></script><script src="./tesouraria-data.js?v=20261221-6"></script><script src="./tesouraria-api.js?v=20261221-6"></script><script src="./app.js?v=20261221-6" defer></script>
-<script src="./conciliacao-core.js?v=20261221-6" defer></script>
-<script src="./conciliacao-import.js?v=20261221-6" defer></script>
-<script src="./conciliacao-salarios-api.js?v=20261221-6" defer></script><script src="./conciliacao-salarios-core.js?v=20261221-6" defer></script><script src="./conciliacao-ui.js?v=20261221-6" defer></script>
-<script src="./faturacao-core.js?v=20261221-6" defer></script>
-<script src="./faturacao-ui.js?v=20261221-6" defer></script>
-<script src="./bancos-ui.js?v=20261221-6" defer></script>
-<script src="./despachos-core.js?v=20261221-6" defer></script>
-<script src="./despachos-ui.js?v=20261221-6" defer></script>
-<script src="./mapa-core.js?v=20261221-6" defer></script>
-<script src="./conformidade-core.js?v=20261221-6" defer></script>
-<script src="./conformidade-ui.js?v=20261221-6" defer></script>
-<script src="./gestao-core.js?v=20261221-6" defer></script>
-<script src="./gestao-ui.js?v=20261221-6" defer></script><script src="./orcamento-core.js?v=20261221-6" defer></script><script src="./orcamento-ui.js?v=20261221-6" defer></script><script src="./fundos-core.js?v=20261221-6" defer></script><script src="./fundos-ui.js?v=20261221-6" defer></script>
-<script src="./pagamentos-core.js?v=20261221-6" defer></script>
-<script src="./pagamentos-ui.js?v=20261221-6" defer></script>
-<script src="./mapa-ui.js?v=20261221-6" defer></script></body></html>
+<script src="./carregamento.js?v=20261221-7"></script><script src="./utilizador.js?v=20261221-7"></script><script src="./config.js?v=20261221-7"></script><script src="./tesouraria-data.js?v=20261221-7"></script><script src="./tesouraria-api.js?v=20261221-7"></script><script src="./app.js?v=20261221-7" defer></script>
+<script src="./conciliacao-core.js?v=20261221-7" defer></script>
+<script src="./conciliacao-import.js?v=20261221-7" defer></script>
+<script src="./conciliacao-salarios-api.js?v=20261221-7" defer></script><script src="./conciliacao-salarios-core.js?v=20261221-7" defer></script><script src="./conciliacao-ui.js?v=20261221-7" defer></script>
+<script src="./faturacao-core.js?v=20261221-7" defer></script>
+<script src="./faturacao-ui.js?v=20261221-7" defer></script>
+<script src="./bancos-ui.js?v=20261221-7" defer></script>
+<script src="./despachos-core.js?v=20261221-7" defer></script>
+<script src="./despachos-ui.js?v=20261221-7" defer></script>
+<script src="./mapa-core.js?v=20261221-7" defer></script>
+<script src="./conformidade-core.js?v=20261221-7" defer></script>
+<script src="./conformidade-ui.js?v=20261221-7" defer></script>
+<script src="./gestao-core.js?v=20261221-7" defer></script>
+<script src="./gestao-ui.js?v=20261221-7" defer></script><script src="./orcamento-core.js?v=20261221-7" defer></script><script src="./orcamento-ui.js?v=20261221-7" defer></script><script src="./fundos-core.js?v=20261221-7" defer></script><script src="./fundos-ui.js?v=20261221-7" defer></script><script src="./emprestimos-core.js?v=20261221-7" defer></script><script src="./emprestimos-ui.js?v=20261221-7" defer></script>
+<script src="./pagamentos-core.js?v=20261221-7" defer></script>
+<script src="./pagamentos-ui.js?v=20261221-7" defer></script>
+<script src="./mapa-ui.js?v=20261221-7" defer></script></body></html>

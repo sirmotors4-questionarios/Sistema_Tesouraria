@@ -745,3 +745,22 @@ button.fm-kpi{text-align:left;cursor:pointer;font:inherit}button.fm-kpi:hover{bo
 .fm-nova{border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;margin:8px 0;background:#f8fafc}
 .fm-entregas{margin:4px 0}.fm-vazio{padding:16px}
 .fm-docs input[data-fm-doc]{width:96px}.fm-docs input[data-fm-obs]{width:130px}.fm-docs td{padding:6px 8px}.fm-docs small{display:inline-block;max-width:220px}
+/* Empréstimos */
+.em-ficha{width:min(900px,98vw)}
+.em-chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid}
+.em-activo{color:#0b5cad;background:#e8f1fb;border-color:#9cc3ec}.em-atraso{color:#b91c1c;background:#fdecec;border-color:#f5a3a3}
+.em-liquidado{color:#146c2e;background:#e7f6ec;border-color:#8fd0a3}.em-anulado,.em-pendente{color:#475569;background:#f1f5f9;border-color:#cbd5e1}
+.em-tab .em-linha,.em-parc .em-plinha{cursor:pointer}.em-tab .em-linha:hover,.em-parc .em-plinha:hover{background:#f8fafc}.em-parc .em-plinha.sel{background:#eef4ff}
+.em-tab td.neg,.em-parc td.neg,.em-resumo td.neg{color:#b91c1c}
+.em-abas{display:flex;gap:4px;border-bottom:1px solid #e2e8f0;margin:8px 0 12px}
+.em-aba{border:0;background:none;padding:8px 12px;font:inherit;cursor:pointer;color:#64748b;border-bottom:2px solid transparent}.em-aba.activa{color:#0f172a;border-bottom-color:#b91c1c;font-weight:600}
+.em-form fieldset{border:1px solid #e2e8f0;border-radius:10px;margin:0 0 10px;padding:6px 12px 10px}.em-form legend{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#64748b;padding:0 4px}
+.em-form textarea{width:100%;font:12px ui-monospace,monospace}
+.em-previa{max-height:34vh;overflow:auto;border:1px solid #e2e8f0;border-radius:8px}
+.em-pag{border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;margin:10px 0;background:#fcfdff}
+.em-cands{max-height:40vh;overflow:auto}.em-bom td{background:#f0fdf4}.em-tag{font-size:10px;background:#e7f6ec;color:#146c2e;border-radius:6px;padding:1px 5px}
+.em-manual{margin:8px 0}.em-manual summary{cursor:pointer;font-weight:600;font-size:13px}
+.em-alerta{border:1px solid #f5b971;background:#fffaf0;border-radius:10px;padding:8px 12px;margin:8px 0}.em-alerta summary{cursor:pointer;font-weight:600;color:#9a4a00}
+.em-aviso{color:#9a4a00}.em-ok{color:#146c2e}.em-vazio{padding:16px}
+.em-resumo th{text-align:left;font-weight:500;color:#475569}.em-ficha.ocupado{opacity:.75;pointer-events:none}
+.orc-metodo.m-contrato{background:#e0e7ff;color:#3730a3}

@@ -57,6 +57,7 @@
  *                       (Tipo «Agrupado (mapa)», nº DES-AAAA-NNNN atribuído aqui) e tbl_DespachoLinhas. Não altera
  *                       Lançamentos (cada despesa mantém o seu nº). Despachos já criados (ID_Despacho) são ignorados.
  *
+ *  emprestimo.gravar — empréstimos (base.emprestimo): contrato, plano e pagamentos ligados — ver a função emprestimo().
  *  fundo.gravar     — fundos de maneio (Lançamentos «ID Fundo» / «Estado Fundo»; controlo em tbl_FundosCiclos e
  *                       tbl_FundosDocumentos): ver a função fundo().
  *
@@ -107,6 +108,15 @@ const TABELAS: Record<string, { folha: string; chave: string; colunas: string[] 
     "Data_Prestacao_Contas", "Data_Verificacao", "Verificado_Por", "Valor_Minimo", "Override_Reposicao", "Motivo_Override_Reposicao", "Autorizado_Por",
     "Nr_Requisicao_Reposicao", "Data_Fecho", "Fechado_Por", "Observacoes", "Utilizador", "Data_Actualizacao"] },
   tbl_FundosDocumentos: { folha: "BM_FundosDocumentos", chave: "ID_Linha", colunas: ["ID_Linha", "ID_Fundo", "ID_Despesa", "Documento", "Documento_OK", "Observacao", "Utilizador", "Data_Actualizacao"] },
+  // Empréstimos (formulário frm_emprestimos): contrato, plano de prestações e ligações de pagamento (extracto, despesa,
+  // desconto no salário ou reconhecimento de prestações anteriores ao sistema).
+  tbl_Emprestimos: { folha: "BM_Emprestimos", chave: "ID_Emprestimo", colunas: ["ID_Emprestimo", "Estado", "Tipo", "Sentido", "Empresa", "Banco", "Contraparte", "Codigo_RH", "ID_Conta",
+    "Referencia_Contrato", "Capital", "Moeda", "Taxa_Juro", "Tipo_Taxa", "Base_Dias", "Imposto_Selo_Pct", "Metodo", "Periodicidade", "Data_Contratacao", "Primeiro_Pagamento",
+    "Carencia_Meses", "Data_Vencimento", "N_Parcelas", "Limite", "Origem_Plano", "Observacoes", "Motivo_Anulacao", "Utilizador", "Data_Actualizacao"] },
+  tbl_EmprestimoParcelas: { folha: "BM_EmprestimoParcelas", chave: "ID_Parcela", colunas: ["ID_Parcela", "ID_Emprestimo", "Nr_Parcela", "Tipo_Parcela", "Data_Vencimento", "Prestacao",
+    "Capital", "Juros", "Imposto_Selo", "Saldo_Capital", "Origem", "Anulada", "Observacoes", "Utilizador", "Data_Actualizacao"] },
+  tbl_EmprestimoPagamentos: { folha: "BM_EmprestimoPagamentos", chave: "ID_Ligacao", colunas: ["ID_Ligacao", "ID_Emprestimo", "ID_Parcela", "Componente", "Tipo_Origem", "ID_Origem",
+    "Data", "Valor", "Descricao", "Utilizador", "Data_Registo"] },
   tbl_SaldosMapa: { folha: "BM_SaldosMapa", chave: "ID_Saldo", colunas: ["ID_Saldo", "Data", "Conta_Mapa", "ID_Conta", "Saldo_Inicial", "Saidas", "Remanescente", "Nota", "Linha", "Data_Importacao"] },
   tbl_ConciliacaoBancaria: { folha: "BM_Conciliacao", chave: "ID_Conciliacao", colunas: ["ID_Conciliacao", "ID_Movimento", "Tipo_Documento", "ID_Documento", "Documento", "Valor", "Data_Banco", "Valor_Banco", "Descritivo_Banco", "Conta", "Pontos", "Motivos", "Metodo", "Utilizador", "Data_Importacao", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Valor_Salario_RH"] },
 };
@@ -120,20 +130,23 @@ const TEXTO = ["ID_Documento", "ID_Recibo", "ID_Liquidacao", "ID_Importacao", "I
   "ID_Mapa", "Conta_Mapa", "Situacao", "Origem_Saida", "Notas", "ID_Saldo", "Nota", "ID_Confirmador", "Comprovativo_URL", "ID_Responsavel",
   "ID_Orcamento", "Mes", "Seccao", "Rubrica", "Linha", "Versao",
   "ID_Fundo", "ID_Despesa_Entrega", "Gestor", "Verificado_Por", "Override_Reposicao", "Motivo_Override_Reposicao", "Autorizado_Por", "Nr_Requisicao_Reposicao",
-  "Fechado_Por", "Documento_OK", "Observacao"];
+  "Fechado_Por", "Documento_OK", "Observacao",
+  "ID_Emprestimo", "Sentido", "Contraparte", "Referencia_Contrato", "Tipo_Taxa", "Periodicidade", "Origem_Plano", "Motivo_Anulacao", "ID_Parcela", "Tipo_Parcela", "Origem", "Anulada",
+  "Componente", "Tipo_Origem", "ID_Origem"];
 const DATAS = ["Data", "Data_Vencimento", "Data_Banco", "De", "Ate", "Data_Movimento", "Data_Valor",
   "Data_Despacho", "Data_Envio", "Data_Aprovacao", "Data_Finalizacao", "Data_Desembolso", "Data_Saida", "Data_Pagamento", "Data_Confirmacao",
-  "Data_Entrega", "Data_Prestacao_Contas", "Data_Verificacao", "Data_Fecho"];
+  "Data_Entrega", "Data_Prestacao_Contas", "Data_Verificacao", "Data_Fecho", "Data_Contratacao", "Primeiro_Pagamento"];
 const DATA_HORA = ["Data_Importacao", "Data_Criacao", "Data_Actualizacao", "Data_Registo"];
 const NUMEROS = ["Numero", "Total", "Valor", "Linhas_Ficheiro", "Novos", "Alterados", "Iguais", "Rejeitados",
   "Movimentos_Ficheiro", "Ja_Existentes", "Saldo_Inicial", "Saldo_Final", "Debito", "Credito", "Saldo", "Valor_Banco", "Pontos",
   "Total_Mercadoria", "Total_IVA", "Total_Desconto", "Total_Outros", "Impostos", "Sinal", "Valor_Desconto", "Valor_Salario_RH",
-  "Total_Aprovado", "N_Linhas", "Ordem", "Valor_Pagamento", "Linha", "Saidas", "Remanescente", "Ano", "Valor_Sugerido", "Valor_Minimo", "Valor_Atribuido"];
+  "Total_Aprovado", "N_Linhas", "Ordem", "Valor_Pagamento", "Linha", "Saidas", "Remanescente", "Ano", "Valor_Sugerido", "Valor_Minimo", "Valor_Atribuido", "Capital", "Taxa_Juro", "Base_Dias", "Imposto_Selo_Pct", "Carencia_Meses", "N_Parcelas", "Limite", "Nr_Parcela", "Prestacao", "Juros",
+  "Imposto_Selo", "Saldo_Capital"];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const digitos = (v: unknown) => texto(v).replace(/\D/g, "").replace(/^0+/, "");
 const cent = (v: unknown) => Math.round(Number(v) * 100);
 const LIMITE = 1500, LIMITE_MOV = 2500, RESERVA_MS = 150000;
-const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico", "base.registar_saida", "base.regularizar", "banco.fechar_periodo", "orcamento.gravar", "fundo.gravar"];
+const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico", "base.registar_saida", "base.regularizar", "banco.fechar_periodo", "orcamento.gravar", "fundo.gravar", "emprestimo.gravar"];
 
 function texto(v: unknown): string { return v === null || v === undefined ? "" : String(v).trim(); }
 // "aaaa-mm-dd" (ou data-hora ISO) → número de série do Excel; outros valores ficam como vêm.
@@ -181,6 +194,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
   // O fluxo TES_BASE_MAE só deixa passar «base.*» e «banco.*»: o orçamento e os fundos chegam como base.orcamento / base.fundo
   if (r.operacao === "base.orcamento") r.operacao = "orcamento.gravar";
   if (r.operacao === "base.fundo") r.operacao = "fundo.gravar";
+  if (r.operacao === "base.emprestimo") r.operacao = "emprestimo.gravar";
   if (!r.operacao) return fim("PEDIDO_SEM_OPERACAO", "O pedido chegou sem «operacao» (recebido: «" + texto(pedido).slice(0, 80) + "»)." + DICA);
   // Período fechado: nenhuma conciliação nem anulação mexe em movimentos de uma conta/mês fechados (banco.fechar_periodo)
   if (["banco.conciliar", "banco.conciliar_salarios", "banco.conciliar_salarios_individuais", "banco.desfazer"].indexOf(r.operacao) >= 0) {
@@ -605,6 +619,9 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
         operacao: "Desfazer conciliação", motivo: texto(p.motivo), resultado: (porMov.get(m) as string[]).length + " ligação(ões) removida(s)", utilizador: texto(p.utilizador) })));
       apagar(tc, ind); r.ligacoes = ind.length;
     }
+    // Ligações de empréstimos a estes movimentos deixam de valer (a conciliação foi desfeita)
+    const tep = abrir(workbook, "tbl_EmprestimoPagamentos", false);
+    if (tep && typeof tep !== "string") { const [to, io] = colunas(tep, ["Tipo_Origem", "ID_Origem"]); apagar(tep, io.map((x, i) => (to[i] === "movimento" && alvo.has(x) ? i : -1)).filter((i) => i >= 0)); }
     const tr = abrir(workbook, "tbl_RecebimentosBanco", false);
     if (typeof tr === "string") return fim("ESTRUTURA", tr);
     if (tr) {
@@ -644,6 +661,12 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
       operacao: aprovado ? "Reabrir e gravar orçamento" : estado === "Aprovado" ? "Aprovar orçamento" : "Gravar orçamento", motivo: texto(p.motivo), resultado: linhas.length + " linha(s); total " + Math.round(total * 100) / 100, utilizador: texto(p.utilizador) }]);
     r.sucesso = true; r.novos = linhas.length; r.estado = estado;
     return fim("OK", "Orçamento " + ano + " da " + empresa + " gravado (" + estado + ", " + linhas.length + " linhas).");
+  }
+  if (r.operacao === "emprestimo.gravar") {
+    const res = emprestimo(workbook, p, r);
+    if (res.codigo !== "OK") return fim(res.codigo, res.mensagem);
+    r.sucesso = true;
+    return fim("OK", res.mensagem);
   }
   if (r.operacao === "fundo.gravar") {
     const res = fundo(workbook, p, r);
@@ -707,7 +730,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
 // ---------- Reserva do livro (exclusão mútua entre execuções simultâneas) ----------
 // Uma leitura e uma escrita. Devolve o intervalo da reserva (para libertar no fim) ou a mensagem «em uso».
 // ---------- Registo de auditoria (tbl_log, folha Log) e fecho de períodos da conciliação ----------
-const LOG_TABELAS = ["Fecho_Conciliacao", "tbl_ConciliacaoBancaria", "tbl_Orcamento", "tbl_FundosCiclos", "tbl_FundosDocumentos", "Lançamentos"];
+const LOG_TABELAS = ["Fecho_Conciliacao", "tbl_ConciliacaoBancaria", "tbl_Orcamento", "tbl_FundosCiclos", "tbl_FundosDocumentos", "Lançamentos", "tbl_Emprestimos", "tbl_EmprestimoParcelas", "tbl_EmprestimoPagamentos"];
 interface EntradaLog { tabela: string; chave: string; campo: string; anterior: string; novo: string; operacao: string; motivo: string; resultado: string; utilizador: string }
 // Acrescenta linhas ao tbl_log existente (nunca o cria: é a tabela de registo do livro). Devolve false se não existir.
 function registarLog(workbook: ExcelScript.Workbook, entradas: EntradaLog[]): boolean {
@@ -1160,6 +1183,213 @@ function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codi
     return erro("OK", "Fundo " + id + " fechado" + (a.apto ? "" : " por override") + " (" + ls.length + " lançamento(s))" + (repos ? "; requisição de reposição criada (Pendente, para despachar)." : "."));
   }
   return erro("PEDIDO_INVALIDO", "accao deve ser gravar, reforco, gestor, nova_despesa, documentos, controlo, fechar ou reabrir.");
+}
+
+// ---------- Empréstimos ----------
+// emprestimo.gravar (o site envia base.emprestimo), campo «accao»:
+//  gravar          — cria ou altera o contrato (tbl_Emprestimos) e o plano (tbl_EmprestimoParcelas). Nº EMP000001 atribuído
+//                    aqui (GerarNumeroEmprestimo). Com pagamentos ligados, o plano e os valores já não mudam (use replanear).
+//  replanear       — revisão de taxa / novo plano do banco: as parcelas a partir de uma data e sem pagamentos ficam
+//                    Anuladas (histórico) e entram as novas (Origem «Replaneado»), com motivo.
+//  anular          — anula um contrato sem pagamentos ligados (com motivo).
+//  ligar           — liga pagamentos: débitos/créditos do extracto (ficam conciliados em tbl_ConciliacaoBancaria, Tipo_Documento
+//                    «emprestimo»), despesas pagas por despacho, descontos no salário (colaboradores) ou prestações anteriores
+//                    ao sistema (reconhecimento, com motivo).
+//  desligar        — remove ligações (e a conciliação do movimento), com motivo.
+// Tudo fica no tbl_log. Períodos de conciliação fechados não se alteram.
+const TIPOS_EMP = ["Empréstimo bancário", "Descoberto / conta corrente", "Empréstimo a colaborador"];
+const COMPONENTES_EMP = ["Prestação", "Capital", "Juros", "Imposto de selo", "Mora", "Desembolso"];
+function emprestimo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codigo: string; mensagem: string } {
+  const accao = texto(p.accao), utilizador = texto(p.utilizador), quando = new Date(Date.now() + 2 * 3600000).toISOString().slice(0, 16), hoje = quando.slice(0, 10);
+  const erro = (codigo: string, mensagem: string) => ({ codigo, mensagem });
+  const log: EntradaLog[] = [];
+  const lg = (tabela: string, chave: string, campo: string, anterior: string, novo: string, operacao: string, motivo = "", resultado = "") =>
+    log.push({ tabela, chave, campo, anterior: anterior.slice(0, 250), novo: novo.slice(0, 250), operacao, motivo, resultado, utilizador });
+  const te = abrir(workbook, "tbl_Emprestimos", true), tp = abrir(workbook, "tbl_EmprestimoParcelas", true), tg = abrir(workbook, "tbl_EmprestimoPagamentos", true);
+  if (typeof te === "string" || !te || typeof tp === "string" || !tp || typeof tg === "string" || !tg) return erro("ESTRUTURA", "Não foi possível abrir as tabelas de empréstimos.");
+  const emps = corpo(te).map((l) => objecto(te.cab, l)), parcs = corpo(tp).map((l) => objecto(tp.cab, l)), pags = corpo(tg).map((l) => objecto(tg.cab, l));
+  const empI = new Map<string, number>(); emps.forEach((e, i) => empI.set(texto(e.ID_Emprestimo), i));
+  const ligadasDe = (id: string) => pags.filter((g) => texto(g.ID_Emprestimo) === id);
+  const SIM = (v: unknown) => /^sim$/i.test(texto(v));
+  const validarParcelas = (ps: Registo[], capital: number, descoberto: boolean): string => {
+    if (descoberto) return ps.length ? "Um descoberto não tem plano de prestações." : "";
+    if (!ps.length) return "O plano não tem prestações.";
+    if (ps.length > 600) return "Plano com demasiadas prestações (máx. 600).";
+    let ant = "", soma = 0;
+    for (let k = 0; k < ps.length; k++) {
+      const x = ps[k], d = isoData(x.data);
+      if (!d) return "Prestação " + (k + 1) + ": data inválida.";
+      if (ant && d < ant) return "Prestação " + (k + 1) + ": datas fora de ordem.";
+      for (const c of ["capital", "juros", "selo", "prestacao"]) if (!(Number(x[c]) >= 0)) return "Prestação " + (k + 1) + ": " + c + " inválido.";
+      if (Math.abs(Number(x.prestacao) - Number(x.capital) - Number(x.juros) - Number(x.selo)) >= 1) return "Prestação " + (k + 1) + ": prestação ≠ capital + juros + selo.";
+      ant = d; soma += cent(x.capital);
+    }
+    if (Math.abs(soma - cent(capital)) > 100) return "O capital das prestações (" + soma / 100 + ") difere do capital do empréstimo (" + capital + ").";
+    return "";
+  };
+  const linhasParcela = (id: string, ps: Registo[], desde: number, origem: string): Registo[] => ps.map((x, k) => ({ ID_Parcela: id + "|" + String(desde + k).padStart(3, "0"), ID_Emprestimo: id, Nr_Parcela: desde + k,
+    Tipo_Parcela: texto(x.tipo) || "Normal", Data_Vencimento: isoData(x.data), Prestacao: Number(x.prestacao), Capital: Number(x.capital), Juros: Number(x.juros), Imposto_Selo: Number(x.selo),
+    Saldo_Capital: Number(x.saldo) || 0, Origem: origem, Anulada: "Não", Utilizador: utilizador, Data_Actualizacao: quando }));
+
+  if (accao === "gravar") {
+    const e = (p.emprestimo ?? {}) as Registo, ps = (Array.isArray(p.parcelas) ? p.parcelas : []) as Registo[];
+    let id = texto(e.ID_Emprestimo);
+    const tipo = texto(e.Tipo), desc = /descoberto/i.test(tipo), conced = /colaborador/i.test(tipo);
+    if (TIPOS_EMP.indexOf(tipo) < 0) return erro("VALIDACAO", "Tipo de empréstimo inválido.");
+    if (!texto(e.Empresa) || !texto(e.Banco)) return erro("VALIDACAO", conced ? "Indique a empresa e o colaborador." : "Indique a empresa e o banco.");
+    if (!(Number(e.Taxa_Juro) >= 0)) return erro("VALIDACAO", "Taxa de juro inválida.");
+    if (desc ? !(Number(e.Limite) > 0) : !(Number(e.Capital) > 0)) return erro("VALIDACAO", desc ? "Indique o limite do descoberto." : "O capital deve ser superior a zero.");
+    if (!isoData(e.Data_Contratacao)) return erro("VALIDACAO", "Data de contratação inválida.");
+    if (!desc && (!isoData(e.Primeiro_Pagamento) || isoData(e.Primeiro_Pagamento) < isoData(e.Data_Contratacao))) return erro("VALIDACAO", "O primeiro pagamento não pode ser anterior à contratação.");
+    if (!desc && isoData(e.Data_Vencimento) && isoData(e.Data_Vencimento) < isoData(e.Primeiro_Pagamento)) return erro("VALIDACAO", "O vencimento deve ser posterior ao primeiro pagamento.");
+    const existe = id ? empI.get(id) : undefined;
+    if (id && existe === undefined) return erro("VALIDACAO", "Empréstimo " + id + " não existe.");
+    const antes = existe !== undefined ? emps[existe] : null, ligs = id ? ligadasDe(id) : [];
+    if (antes && /anulad/i.test(texto(antes.Estado))) return erro("VALIDACAO", "O empréstimo " + id + " está anulado.");
+    const FIXOS = ["Tipo", "Empresa", "Capital", "Moeda", "Taxa_Juro", "Base_Dias", "Imposto_Selo_Pct", "Metodo", "Periodicidade", "Data_Contratacao", "Primeiro_Pagamento", "Carencia_Meses", "Data_Vencimento", "N_Parcelas"];
+    if (antes && ligs.length) {
+      const mudou = FIXOS.filter((c) => Object.prototype.hasOwnProperty.call(e, c) && String(celula(c, e[c])) !== String(celula(c, antes[c])) && !(DATAS.indexOf(c) >= 0 && isoData(e[c]) === isoData(antes[c])));
+      if (mudou.length || ps.length) return erro("VALIDACAO", "O empréstimo já tem pagamentos ligados: o plano e as condições (" + (mudou.join(", ") || "parcelas") + ") só mudam por «Replanear» (com motivo).");
+    } else if (!desc) { const v = validarParcelas(ps, Number(e.Capital), false); if (v) return erro("VALIDACAO", v); }
+    if (!id) id = "EMP" + String(emps.reduce((m, x) => Math.max(m, Number(texto(x.ID_Emprestimo).replace(/\D/g, "")) || 0), 0) + 1).padStart(6, "0");
+    const reg: Registo = { ...e, ID_Emprestimo: id, Estado: "Activo", Sentido: conced ? "Concedido" : "Obtido", N_Parcelas: desc ? 0 : ps.length || (antes ? antes.N_Parcelas : 0),
+      Origem_Plano: texto(e.Origem_Plano) || (antes ? texto(antes.Origem_Plano) : ""), Utilizador: utilizador, Data_Actualizacao: quando };
+    for (const c of Object.keys(reg)) if (te.cab.indexOf(c) < 0 && TABELAS.tbl_Emprestimos.colunas.indexOf(c) < 0) delete reg[c];
+    const res = upsert(workbook, "tbl_Emprestimos", [reg]);
+    if (res.erro) return erro("ESTRUTURA", res.erro);
+    if (!ligs.length && !desc) {
+      apagar(tp, parcs.map((x, i) => (texto(x.ID_Emprestimo) === id ? i : -1)).filter((i) => i >= 0));
+      acrescentar(tp, linhasParcela(id, ps, 1, texto(e.Origem_Plano) || "Gerado"));
+    }
+    lg("tbl_Emprestimos", id, "Contrato", antes ? "(alterado)" : "", [tipo, texto(e.Empresa), texto(e.Banco), texto(e.Capital || e.Limite), texto(e.Taxa_Juro) + "%", texto(e.Metodo), ps.length + " prestações"].join(" · "), antes ? "Alterar empréstimo" : "Registar empréstimo");
+    registarLog(workbook, log); r.novos = res.novos; r.alterados = res.alterados; r.estado = id;
+    return erro("OK", "Empréstimo " + id + " gravado" + (ps.length ? " com " + ps.length + " prestações" : "") + ".");
+  }
+
+  const id = texto(p.id_emprestimo), k = empI.get(id);
+  if (k === undefined) return erro("VALIDACAO", "Empréstimo " + id + " não existe.");
+  const emp = emps[k], anulado = /anulad/i.test(texto(emp.Estado)), conced = texto(emp.Sentido) === "Concedido";
+  const parcelasDe = parcs.map((x, i) => ({ x, i })).filter((o) => texto(o.x.ID_Emprestimo) === id);
+
+  if (accao === "anular") {
+    if (anulado) return erro("OK", "Já estava anulado.");
+    if (texto(p.motivo).length < 5) return erro("VALIDACAO", "Indique o motivo da anulação.");
+    if (ligadasDe(id).length) return erro("VALIDACAO", "O empréstimo tem pagamentos ligados: desligue-os antes de o anular.");
+    const res = upsert(workbook, "tbl_Emprestimos", [{ ID_Emprestimo: id, Estado: "Anulado", Motivo_Anulacao: texto(p.motivo), Utilizador: utilizador, Data_Actualizacao: quando }]);
+    if (res.erro) return erro("ESTRUTURA", res.erro);
+    lg("tbl_Emprestimos", id, "Estado", texto(emp.Estado), "Anulado", "Anular empréstimo", texto(p.motivo));
+    registarLog(workbook, log); r.alterados = 1;
+    return erro("OK", "Empréstimo " + id + " anulado.");
+  }
+  if (anulado) return erro("VALIDACAO", "O empréstimo " + id + " está anulado.");
+
+  if (accao === "replanear") {
+    const desde = isoData(p.desde), ps = (Array.isArray(p.parcelas) ? p.parcelas : []) as Registo[], motivo = texto(p.motivo);
+    if (!desde) return erro("VALIDACAO", "Indique a data a partir da qual o plano muda.");
+    if (motivo.length < 5) return erro("VALIDACAO", "Indique o motivo (ex.: revisão da taxa, novo plano do banco).");
+    const comPag = new Set(ligadasDe(id).map((g) => texto(g.ID_Parcela)));
+    const sai = parcelasDe.filter((o) => !SIM(o.x.Anulada) && isoData(o.x.Data_Vencimento) >= desde);
+    if (sai.some((o) => comPag.has(texto(o.x.ID_Parcela)))) return erro("VALIDACAO", "Há prestações a partir de " + desde + " com pagamentos ligados: escolha uma data posterior ou desligue-os.");
+    if (ps.some((x) => isoData(x.data) < desde)) return erro("VALIDACAO", "As novas prestações têm de vencer a partir de " + desde + ".");
+    const ficam = parcelasDe.filter((o) => !SIM(o.x.Anulada) && isoData(o.x.Data_Vencimento) < desde), capFica = ficam.reduce((t, o) => t + cent(o.x.Capital), 0);
+    const v = validarParcelas(ps, cent(emp.Capital) / 100 - capFica / 100, false); if (v) return erro("VALIDACAO", v);
+    for (const o of sai) escreverLinhas(tp, o.i, [tp.cab.map((c, j) => (c === "Anulada" ? "Sim" : c === "Observacoes" ? "Replaneado: " + motivo.slice(0, 80) : celula(c, o.x[c] as unknown) as Valor))]);
+    const nr = parcelasDe.reduce((m, o) => Math.max(m, Number(o.x.Nr_Parcela) || 0), 0) + 1;
+    acrescentar(tp, linhasParcela(id, ps, nr, "Replaneado"));
+    const mud: Registo = { ID_Emprestimo: id, Utilizador: utilizador, Data_Actualizacao: quando, N_Parcelas: ficam.length + ps.length };
+    if (texto(p.taxa) && Number(p.taxa) >= 0) { mud.Taxa_Juro = Number(p.taxa); lg("tbl_Emprestimos", id, "Taxa_Juro", texto(emp.Taxa_Juro), texto(p.taxa), "Revisão da taxa", motivo); }
+    upsert(workbook, "tbl_Emprestimos", [mud]);
+    lg("tbl_EmprestimoParcelas", id, "Plano", sai.length + " prestação(ões) desde " + desde, ps.length + " nova(s)", "Replanear empréstimo", motivo);
+    registarLog(workbook, log); r.novos = ps.length; r.alterados = sai.length;
+    return erro("OK", "Plano de " + id + " revisto: " + sai.length + " prestação(ões) anuladas, " + ps.length + " nova(s).");
+  }
+
+  if (accao === "ligar") {
+    const ligs = (Array.isArray(p.ligacoes) ? p.ligacoes : []) as Registo[];
+    if (!ligs.length || ligs.length > 100) return erro("VALIDACAO", "Indique entre 1 e 100 ligações.");
+    const parcValidas = new Map(parcelasDe.filter((o) => !SIM(o.x.Anulada)).map((o) => [texto(o.x.ID_Parcela), o.x]));
+    const jaLigado = new Set(pags.map((g) => texto(g.Tipo_Origem) + "|" + texto(g.ID_Origem) + "|" + texto(g.ID_Parcela) + "|" + texto(g.Componente)));
+    const origensUsadas = new Map<string, string>(); pags.forEach((g) => { if (texto(g.Tipo_Origem) === "movimento" || texto(g.Tipo_Origem) === "despesa") origensUsadas.set(texto(g.Tipo_Origem) + "|" + texto(g.ID_Origem), texto(g.ID_Emprestimo)); });
+    const movIds = ligs.filter((l) => texto(l.Tipo_Origem) === "movimento").map((l) => texto(l.ID_Origem));
+    const bloq = movimentosEmPeriodoFechado(workbook, movIds);
+    if (bloq.length) return erro("PERIODO_FECHADO", "O período " + bloq.join(", ") + " está fechado. Reabra-o (com motivo) antes de ligar.");
+    const movs = new Map<string, Registo>();
+    if (movIds.length) {
+      const tm = abrir(workbook, "tbl_MovimentosBancarios", false);
+      if (!tm || typeof tm === "string") return erro("ESTRUTURA", "Não há movimentos bancários na base.");
+      const ids = coluna(tm, "ID_Movimento"), alvo = new Set(movIds);
+      ids.forEach((m, i) => { if (alvo.has(m)) movs.set(m, objecto(tm.cab, tm.folha.getRangeByIndexes(tm.l0 + i, tm.c0, 1, tm.cab.length).getValues()[0] as Valor[])); });
+    }
+    const tcb = abrir(workbook, "tbl_ConciliacaoBancaria", true);
+    if (typeof tcb === "string" || !tcb) return erro("ESTRUTURA", String(tcb));
+    const conciliados = new Set(coluna(tcb, "ID_Movimento"));
+    let despesas: Set<string> | null = null;
+    const porMov = new Map<string, number>(), porParcela = new Map<string, number>();
+    let seq = pags.filter((g) => texto(g.ID_Emprestimo) === id).reduce((m, g) => Math.max(m, Number(texto(g.ID_Ligacao).split("-").pop()) || 0), 0);
+    const novos: Registo[] = [], concs: Registo[] = [];
+    ligs.forEach((l, n) => {
+      const onde = "ligação " + (n + 1) + ": ", to = texto(l.Tipo_Origem), io = texto(l.ID_Origem), comp = texto(l.Componente), pa = texto(l.ID_Parcela), v = Number(l.Valor);
+      if (COMPONENTES_EMP.indexOf(comp) < 0) { r.erros.push(onde + "componente inválido"); return; }
+      if (pa && !parcValidas.has(pa)) { r.erros.push(onde + "a prestação " + pa + " não é deste empréstimo"); return; }
+      if (!pa && comp !== "Desembolso" && comp !== "Juros" && comp !== "Imposto de selo" && comp !== "Mora") { r.erros.push(onde + "indique a prestação"); return; }
+      if (!(v > 0)) { r.erros.push(onde + "valor inválido"); return; }
+      if (jaLigado.has(to + "|" + io + "|" + pa + "|" + comp)) { r.erros.push(onde + "já estava ligado"); return; }
+      let data = isoData(l.Data), desc = texto(l.Descricao);
+      if (to === "movimento") {
+        const m = movs.get(io);
+        if (!m) { r.erros.push(onde + "movimento " + io + " não está na base"); return; }
+        if (conciliados.has(io)) { r.erros.push(onde + "o movimento " + io + " já está conciliado com outro documento"); return; }
+        if (origensUsadas.has("movimento|" + io) && origensUsadas.get("movimento|" + io) !== id) { r.erros.push(onde + "o movimento já está ligado ao empréstimo " + origensUsadas.get("movimento|" + io)); return; }
+        const val = Number(m.Valor), entrada = comp === "Desembolso" ? !conced : conced;
+        if (entrada ? !(val > 0) : !(val < 0)) { r.erros.push(onde + (entrada ? "esperava um crédito (entrada) no banco" : "esperava um débito (saída) no banco")); return; }
+        porMov.set(io, (porMov.get(io) ?? 0) + cent(v));
+        data = isoData(m.Data_Movimento); desc = texto(m.Descricao);
+        concs.push({ ID_Conciliacao: "emprestimo|" + id + "-" + String(seq + novos.length + 1).padStart(4, "0"), ID_Movimento: io, Tipo_Documento: "emprestimo", ID_Documento: pa || id, Documento: id + (pa ? " prestação " + pa.split("|")[1] : "") + " · " + comp,
+          Valor: v, Data_Banco: data, Valor_Banco: val, Descritivo_Banco: desc.slice(0, 200), Conta: texto(m.Conta), Pontos: 100, Motivos: comp + " de " + texto(emp.Banco), Metodo: "empréstimo", Utilizador: utilizador, Data_Importacao: new Date().toISOString() });
+      } else if (to === "despesa") {
+        if (!despesas) { const tl = abrir(workbook, "Lançamentos", false); despesas = new Set(tl && typeof tl !== "string" ? coluna(tl, "ID_Despesa") : []); }
+        if (!despesas.has(io)) { r.erros.push(onde + "despesa " + io + " não está em Lançamentos"); return; }
+        if (origensUsadas.has("despesa|" + io) && origensUsadas.get("despesa|" + io) !== id) { r.erros.push(onde + "a despesa já está ligada ao empréstimo " + origensUsadas.get("despesa|" + io)); return; }
+      } else if (to === "desconto") {
+        if (!conced) { r.erros.push(onde + "descontos no salário só em empréstimos a colaboradores"); return; }
+        if (!data || !desc) { r.erros.push(onde + "indique a data e a referência do desconto (mês do salário)"); return; }
+      } else if (to === "anterior") {
+        if (desc.length < 5) { r.erros.push(onde + "indique o motivo (ex.: paga antes do início do sistema)"); return; }
+        if (!data) data = hoje;
+      } else { r.erros.push(onde + "origem inválida (movimento, despesa, desconto ou anterior)"); return; }
+      if (pa && comp !== "Mora") porParcela.set(pa, (porParcela.get(pa) ?? 0) + cent(v));
+      novos.push({ ID_Ligacao: "LIG-" + id + "-" + String(seq + novos.length + 1).padStart(4, "0"), ID_Emprestimo: id, ID_Parcela: pa, Componente: comp, Tipo_Origem: to, ID_Origem: io || to, Data: data, Valor: v,
+        Descricao: desc.slice(0, 200), Utilizador: utilizador, Data_Registo: quando });
+    });
+    // Um movimento liga-se pelo valor total; uma prestação não recebe mais do que vale
+    movs.forEach((m, io) => { const s = porMov.get(io); if (s !== undefined && s !== Math.abs(cent(m.Valor))) r.erros.push("movimento " + io + ": as ligações (" + s / 100 + ") têm de somar o valor do banco (" + Math.abs(Number(m.Valor)) + ")"); });
+    porParcela.forEach((s, pa) => { const x = parcValidas.get(pa) as Registo, ja = pags.filter((g) => texto(g.ID_Parcela) === pa && texto(g.Componente) !== "Mora").reduce((t, g) => t + cent(g.Valor), 0);
+      if (s + ja > cent(x.Prestacao) + 100) r.erros.push("prestação " + pa + ": pagamentos (" + (s + ja) / 100 + ") acima da prestação (" + Number(x.Prestacao) + ") — a diferença é mora?"); });
+    if (r.erros.length) return erro("VALIDACAO", r.erros.slice(0, 5).join("; ") + (r.erros.length > 5 ? " (e mais " + (r.erros.length - 5) + ")" : ""));
+    acrescentar(tg, novos);
+    if (concs.length) acrescentar(tcb, concs.map((c, i) => ({ ...c, ID_Conciliacao: "emprestimo|" + (novos.filter((x) => x.Tipo_Origem === "movimento")[i] as Registo).ID_Ligacao })));
+    for (const g of novos) lg("tbl_EmprestimoPagamentos", texto(g.ID_Ligacao), "Pagamento", "", [texto(g.ID_Parcela) || id, texto(g.Componente), texto(g.Valor), texto(g.Tipo_Origem) + " " + texto(g.ID_Origem)].join(" · "), "Ligar pagamento de empréstimo", texto(g.Tipo_Origem) === "anterior" ? texto(g.Descricao) : "");
+    registarLog(workbook, log); r.novos = novos.length; r.ligacoes = concs.length;
+    return erro("OK", novos.length + " pagamento(s) ligado(s) a " + id + (concs.length ? " (" + concs.length + " movimento(s) conciliados)" : "") + ".");
+  }
+
+  if (accao === "desligar") {
+    const alvo = new Set(((Array.isArray(p.ligacoes) ? p.ligacoes : []) as unknown[]).map((x) => texto(x)));
+    if (!alvo.size) return erro("VALIDACAO", "Indique as ligações a desligar.");
+    if (texto(p.motivo).length < 5) return erro("VALIDACAO", "Indique o motivo.");
+    const ind = pags.map((g, i) => (alvo.has(texto(g.ID_Ligacao)) && texto(g.ID_Emprestimo) === id ? i : -1)).filter((i) => i >= 0);
+    if (ind.length !== alvo.size) return erro("VALIDACAO", "Há ligações que não são deste empréstimo.");
+    const movIds = ind.filter((i) => texto(pags[i].Tipo_Origem) === "movimento").map((i) => texto(pags[i].ID_Origem));
+    const bloq = movimentosEmPeriodoFechado(workbook, movIds);
+    if (bloq.length) return erro("PERIODO_FECHADO", "O período " + bloq.join(", ") + " está fechado. Reabra-o (com motivo) antes de desligar.");
+    const tcb = abrir(workbook, "tbl_ConciliacaoBancaria", false);
+    if (tcb && typeof tcb !== "string") { const ids = coluna(tcb, "ID_Conciliacao"); apagar(tcb, ids.map((x, i) => (x.indexOf("emprestimo|") === 0 && alvo.has(x.slice(11)) ? i : -1)).filter((i) => i >= 0)); }
+    for (const i of ind) lg("tbl_EmprestimoPagamentos", texto(pags[i].ID_Ligacao), "Pagamento", [texto(pags[i].ID_Parcela), texto(pags[i].Componente), texto(pags[i].Valor), texto(pags[i].Tipo_Origem) + " " + texto(pags[i].ID_Origem)].join(" · "), "", "Desligar pagamento de empréstimo", texto(p.motivo));
+    apagar(tg, ind);
+    registarLog(workbook, log); r.alterados = ind.length;
+    return erro("OK", ind.length + " ligação(ões) removida(s).");
+  }
+  return erro("PEDIDO_INVALIDO", "accao deve ser gravar, replanear, anular, ligar ou desligar.");
 }
 // Tolerância (MZN) para um fundo ser apto: tblConfiguracoes «Fundo_Tolerancia_MZN»; zero por omissão.
 function toleranciaFundo(workbook: ExcelScript.Workbook): number {
