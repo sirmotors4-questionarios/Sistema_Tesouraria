@@ -299,7 +299,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
       if (!TABELAS[nome] && !externa) return fim("PEDIDO_INVALIDO", "Tabela desconhecida: " + nome);
       const t = workbook.getTable(nome);
       if (!t) { if (!externa) tabelas.push({ tabela: nome, colunas: TABELAS[nome].colunas.slice(), linhas: [] }); continue; }
-      const tudo = t.getRange().getValues() as Valor[][]; // cabeçalho + corpo numa só leitura
+      const tudo = lerTabelaInteira(t); // cabeçalho + corpo numa só leitura por tabela
       const colunas = tudo[0].map((v) => String(v));
       let linhas = tudo.slice(1).filter((l) => l.some((v) => texto(v) !== ""));
       // Do registo (tbl_log) só interessam ao site os fechos e as anulações de conciliações
@@ -1183,6 +1183,11 @@ function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codi
     return erro("OK", "Fundo " + id + " fechado" + (a.apto ? "" : " por override") + " (" + ls.length + " lançamento(s))" + (repos ? "; requisição de reposição criada (Pendente, para despachar)." : "."));
   }
   return erro("PEDIDO_INVALIDO", "accao deve ser gravar, reforco, gestor, nova_despesa, documentos, controlo, fechar ou reabrir.");
+}
+
+// Uma leitura por tabela (cabeçalho + corpo). Fora do ciclo da consulta: cada tabela pedida é lida uma única vez.
+function lerTabelaInteira(t: ExcelScript.Table): Valor[][] {
+  return t.getRange().getValues() as Valor[][];
 }
 
 // ---------- Empréstimos ----------
