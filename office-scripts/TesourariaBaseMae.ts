@@ -95,6 +95,8 @@ const TABELAS: Record<string, { folha: string; chave: string; colunas: string[] 
     "Estado_Linha", "Motivo", "ID_Conta", "Conta", "Banco", "Nr_Conta", "Meio_Pagamento", "Referencia", "Data_Desembolso", "Data_Saida", "ID_Pagamento", "Data_Actualizacao"] },
   tbl_MapaDespachos: { folha: "BM_MapaDespachos", chave: "ID_Mapa", colunas: ["ID_Mapa", "Linha", "Data", "Fornecedor", "Descricao", "Valor", "Conta_Mapa", "ID_Conta", "Situacao",
     "ID_Despesa", "Nr_Despacho", "Data_Saida", "Origem_Saida", "ID_Movimento", "Notas", "Data_Importacao"] },
+  tbl_Orcamento: { folha: "BM_Orcamento", chave: "ID_Orcamento", colunas: ["ID_Orcamento", "Empresa", "Ano", "Mes", "Seccao", "Rubrica", "Linha", "Valor", "Valor_Sugerido", "Metodo", "Motivo",
+    "Versao", "Estado", "Utilizador", "Data_Actualizacao"] },
   tbl_SaldosMapa: { folha: "BM_SaldosMapa", chave: "ID_Saldo", colunas: ["ID_Saldo", "Data", "Conta_Mapa", "ID_Conta", "Saldo_Inicial", "Saidas", "Remanescente", "Nota", "Linha", "Data_Importacao"] },
   tbl_ConciliacaoBancaria: { folha: "BM_Conciliacao", chave: "ID_Conciliacao", colunas: ["ID_Conciliacao", "ID_Movimento", "Tipo_Documento", "ID_Documento", "Documento", "Valor", "Data_Banco", "Valor_Banco", "Descritivo_Banco", "Conta", "Pontos", "Motivos", "Metodo", "Utilizador", "Data_Importacao", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Valor_Salario_RH"] },
 };
@@ -105,19 +107,20 @@ const TEXTO = ["ID_Documento", "ID_Recibo", "ID_Liquidacao", "ID_Importacao", "I
   "ID_Conciliacao", "Tipo_Documento", "Motivos", "Metodo", "ID_Grupo_Salarial", "Empresa_RH", "Periodo_RH", "Codigo_RH", "Filial", "Motivo", "Estorno", "Tipo_Nome",
   "ID_Despacho", "Nr_Despacho", "Descricao", "Empresas", "Aprovado_Por", "Observacoes", "ID_Linha", "ID_Despesa", "Nr", "Requisicao", "Fornecedor",
   "Tipo_Custo", "Estado_Linha", "Nr_Conta", "Meio_Pagamento", "ID_Pagamento", "Referencia_Transaccao", "Estado_Pagamento", "Chave",
-  "ID_Mapa", "Conta_Mapa", "Situacao", "Origem_Saida", "Notas", "ID_Saldo", "Nota", "ID_Confirmador", "Comprovativo_URL", "ID_Responsavel"];
+  "ID_Mapa", "Conta_Mapa", "Situacao", "Origem_Saida", "Notas", "ID_Saldo", "Nota", "ID_Confirmador", "Comprovativo_URL", "ID_Responsavel",
+  "ID_Orcamento", "Mes", "Seccao", "Rubrica", "Linha", "Versao"];
 const DATAS = ["Data", "Data_Vencimento", "Data_Banco", "De", "Ate", "Data_Movimento", "Data_Valor",
   "Data_Despacho", "Data_Envio", "Data_Aprovacao", "Data_Finalizacao", "Data_Desembolso", "Data_Saida", "Data_Pagamento", "Data_Confirmacao"];
 const DATA_HORA = ["Data_Importacao", "Data_Criacao", "Data_Actualizacao", "Data_Registo"];
 const NUMEROS = ["Numero", "Total", "Valor", "Linhas_Ficheiro", "Novos", "Alterados", "Iguais", "Rejeitados",
   "Movimentos_Ficheiro", "Ja_Existentes", "Saldo_Inicial", "Saldo_Final", "Debito", "Credito", "Saldo", "Valor_Banco", "Pontos",
   "Total_Mercadoria", "Total_IVA", "Total_Desconto", "Total_Outros", "Impostos", "Sinal", "Valor_Desconto", "Valor_Salario_RH",
-  "Total_Aprovado", "N_Linhas", "Ordem", "Valor_Pagamento", "Linha", "Saidas", "Remanescente"];
+  "Total_Aprovado", "N_Linhas", "Ordem", "Valor_Pagamento", "Linha", "Saidas", "Remanescente", "Ano", "Valor_Sugerido"];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const digitos = (v: unknown) => texto(v).replace(/\D/g, "").replace(/^0+/, "");
 const cent = (v: unknown) => Math.round(Number(v) * 100);
 const LIMITE = 1500, LIMITE_MOV = 2500, RESERVA_MS = 150000;
-const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico", "base.registar_saida", "base.regularizar", "banco.fechar_periodo"];
+const GRAVAM = ["base.importar", "base.ligar_banco", "banco.importar_extrato", "banco.conciliar", "banco.desfazer", "banco.conciliar_salarios", "base.despacho", "base.configurar", "base.importar_mapa", "base.despachos_historico", "base.registar_saida", "base.regularizar", "banco.fechar_periodo", "orcamento.gravar"];
 
 function texto(v: unknown): string { return v === null || v === undefined ? "" : String(v).trim(); }
 // "aaaa-mm-dd" (ou data-hora ISO) → número de série do Excel; outros valores ficam como vêm.
@@ -602,6 +605,30 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
     return fim("OK", res.mensagem);
   }
 
+  // Orçamento de tesouraria: substitui as linhas da empresa × ano (tbl_Orcamento, tabela própria criada na 1.ª gravação).
+  // Estado Rascunho / Aprovado; um orçamento aprovado só se regrava com reabrir = true (fica registado no tbl_log).
+  if (r.operacao === "orcamento.gravar") {
+    const empresa = texto(p.empresa), ano = Number(p.ano), estado = texto(p.estado) || "Rascunho", linhas = (Array.isArray(p.linhas) ? p.linhas : []) as Registo[];
+    if (!empresa || !(ano >= 2000 && ano <= 2100)) return fim("PEDIDO_INVALIDO", "Indique empresa e ano do orçamento.");
+    if (["Rascunho", "Aprovado"].indexOf(estado) < 0) return fim("PEDIDO_INVALIDO", "Estado deve ser Rascunho ou Aprovado.");
+    const mal = linhas.filter((l) => texto(l.Empresa) !== empresa || Number(l.Ano) !== ano || texto(l.Mes).slice(0, 4) !== String(ano) || !texto(l.Seccao) || !texto(l.Rubrica) || !texto(l.Linha) || !Number.isFinite(Number(l.Valor)));
+    if (!linhas.length || mal.length) return fim("VALIDACAO", mal.length + " linha(s) do orçamento inválidas (empresa, ano, mês, secção, rubrica, linha e valor são obrigatórios).");
+    const tab = abrir(workbook, "tbl_Orcamento", true);
+    if (typeof tab === "string" || !tab) return fim("ESTRUTURA", typeof tab === "string" ? tab : "Não foi possível criar tbl_Orcamento.");
+    const emps = coluna(tab, "Empresa"), anos = coluna(tab, "Ano"), ests = coluna(tab, "Estado");
+    const ind = emps.map((e, i) => (e === empresa && Number(anos[i]) === ano ? i : -1)).filter((i) => i >= 0);
+    const aprovado = ind.some((i) => ests[i] === "Aprovado");
+    if (aprovado && p.reabrir !== true) return fim("VALIDACAO", "O orçamento " + ano + " da " + empresa + " está aprovado. Reabra-o (com motivo) antes de o alterar.");
+    if (aprovado && texto(p.motivo).length < 5) return fim("VALIDACAO", "Indique o motivo para reabrir o orçamento aprovado.");
+    apagar(tab, ind);
+    const quando = new Date(Date.now() + 2 * 3600000).toISOString().slice(0, 16); // hora de Maputo
+    acrescentar(tab, linhas.map((l) => ({ ...l, Estado: estado, Utilizador: texto(p.utilizador), Data_Actualizacao: quando })));
+    const total = linhas.reduce((s, l) => s + Number(l.Valor), 0);
+    registarLog(workbook, [{ tabela: "tbl_Orcamento", chave: empresa + "|" + ano, campo: "Estado", anterior: ind.length ? (aprovado ? "Aprovado" : "Rascunho") : "", novo: estado,
+      operacao: aprovado ? "Reabrir e gravar orçamento" : estado === "Aprovado" ? "Aprovar orçamento" : "Gravar orçamento", motivo: texto(p.motivo), resultado: linhas.length + " linha(s); total " + Math.round(total * 100) / 100, utilizador: texto(p.utilizador) }]);
+    r.sucesso = true; r.novos = linhas.length; r.estado = estado;
+    return fim("OK", "Orçamento " + ano + " da " + empresa + " gravado (" + estado + ", " + linhas.length + " linhas).");
+  }
   if (r.operacao === "base.regularizar") {
     const res = regularizar(workbook, p, r);
     if (res.codigo !== "OK") return fim(res.codigo, res.mensagem);
@@ -652,7 +679,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
 // ---------- Reserva do livro (exclusão mútua entre execuções simultâneas) ----------
 // Uma leitura e uma escrita. Devolve o intervalo da reserva (para libertar no fim) ou a mensagem «em uso».
 // ---------- Registo de auditoria (tbl_log, folha Log) e fecho de períodos da conciliação ----------
-const LOG_TABELAS = ["Fecho_Conciliacao", "tbl_ConciliacaoBancaria"];
+const LOG_TABELAS = ["Fecho_Conciliacao", "tbl_ConciliacaoBancaria", "tbl_Orcamento"];
 interface EntradaLog { tabela: string; chave: string; campo: string; anterior: string; novo: string; operacao: string; motivo: string; resultado: string; utilizador: string }
 // Acrescenta linhas ao tbl_log existente (nunca o cria: é a tabela de registo do livro). Devolve false se não existir.
 function registarLog(workbook: ExcelScript.Workbook, entradas: EntradaLog[]): boolean {
@@ -673,7 +700,7 @@ function registarLog(workbook: ExcelScript.Workbook, entradas: EntradaLog[]): bo
   rg.setNumberFormats(regs.map(() => tab.cab.map(fmt)));
   rg.setValues(regs.map((o) => tab.cab.map((c) => val(c, o[c]))));
   const total = tab.n + regs.length;
-  if (total > Math.max(tab.n, 1)) tab.t.resize(tab.folha.getRangeByIndexes(tab.l0 - 1, tab.c0, total + 1, tab.cab.length));
+  tab.t.resize(tab.folha.getRangeByIndexes(tab.l0 - 1, tab.c0, total + 1, tab.cab.length));
   tab.n = total;
   return true;
 }
