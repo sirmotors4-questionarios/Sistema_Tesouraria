@@ -41,11 +41,11 @@
   function estadoGravado(empresa, ano) { const ls = gravadoDe(empresa, ano); return ls.length ? {estado: ls.some((l) => l.Estado === "Aprovado") ? "Aprovado" : "Rascunho", por: ls[0].Utilizador || "", quando: String(ls[0].Data_Actualizacao || "")} : null; }
   function chavePend(empresa) { return empresa + "|" + opc.ano; }
   // Modelo de uma empresa: previsão + ajustes gravados + ajustes por gravar; um orçamento aprovado usa os valores gravados
-  function modeloEmpresa(empresa) {
+  function modeloEmpresa(empresa, {semIntragrupo = false} = {}) {
     const d = dadosBase(), corte = corteActual(), ano = Number(opc.ano);
     const ajustes = O.ajustesDaBase(gravadoDe(empresa, ano), ano);
     (pendentes.get(chavePend(empresa)) || new Map()).forEach((v, k) => ajustes.set(k, v));
-    const mod = O.construir({factos: d.factos, ano, corte, crescimento: Number(opc.crescimento) || 0, ajustes, empresa, fimExtracto: d.fimExtracto});
+    const mod = O.construir({factos: d.factos, ano, corte, crescimento: Number(opc.crescimento) || 0, ajustes, empresa, fimExtracto: d.fimExtracto, semIntragrupo});
     const est = estadoGravado(empresa, ano), gravado = gravadoDe(empresa, ano);
     if (gravado.length) {
       const porId = new Map(mod.linhas.map((l) => [l.id, l]));
@@ -64,7 +64,7 @@
   }
   // Consolidado: soma das empresas, linha a linha (mesma secção, rubrica e descrição)
   function modeloConsolidado() {
-    const d = dadosBase(), mods = d.empresas.map(modeloEmpresa); if (!mods.length) return null;
+    const d = dadosBase(), mods = d.empresas.map((e) => modeloEmpresa(e, {semIntragrupo: true})); if (!mods.length) return null; // pagamentos e recebimentos entre empresas do Grupo anulam-se
     const base = {ano: mods[0].ano, corte: mods[0].corte, meses: mods[0].meses, cobertura: mods[0].cobertura, linhas: [], consolidado: true, empresasIncluidas: d.empresas};
     const porId = new Map();
     for (const m of mods) for (const l of m.linhas) {
@@ -154,7 +154,7 @@
       for (const [k, nome] of [["inicial", "Saldo inicial"], ["variacao", "Entradas − saídas"], ["final", "Saldo final"]]) h += '<tr class="orc-res"><th>' + nome + "</th>" + meses.map((m) => '<td class="num' + (saldo[m] && saldo[m][k] < 0 ? " neg" : "") + '">' + (saldo[m] ? n0(saldo[m][k]) : "") + "</td>").join("") + "<td></td></tr>";
     }
     h += "</tbody></table>";
-    el.innerHTML = '<div class="table-wrap orc-wrap">' + h + '</div><p class="note">Clique numa rubrica para ver as linhas e numa linha para ver o histórico, o método de previsão e ajustar. Células a azul: previsão/orçamento; normais: realizado (com % do orçamento quando difere mais de 10%). Saldo inicial: liquidez actual das contas' + (mod.consolidado ? " do Grupo" : " da empresa") + " (Gestão Financeira).</p>";
+    el.innerHTML = '<div class="table-wrap orc-wrap">' + h + '</div><p class="note">O realizado confere com o extracto: nos meses com extracto completo, o que o banco mostra e a Tesouraria não registou aparece em «Saídas/Entradas do extracto sem registo na Tesouraria» (transferências entre contas do Grupo excluídas).' + (mod.consolidado ? " No consolidado, pagamentos e recebimentos entre empresas do Grupo não contam." : "") + '</p><p class="note">Clique numa rubrica para ver as linhas e numa linha para ver o histórico, o método de previsão e ajustar. Células a azul: previsão/orçamento; normais: realizado (com % do orçamento quando difere mais de 10%). Saldo inicial: liquidez actual das contas' + (mod.consolidado ? " do Grupo" : " da empresa") + " (Gestão Financeira).</p>";
     el.querySelectorAll("[data-orc-rubrica]").forEach((tr) => tr.addEventListener("click", () => { const k = tr.dataset.orcRubrica; abertas.has(k) ? abertas.delete(k) : abertas.add(k); desenhar(); }));
     el.querySelectorAll("[data-orc-linha]").forEach((tr) => tr.addEventListener("click", () => abrirLinha(tr.dataset.orcLinha)));
     if (linhaAberta) abrirLinha(linhaAberta, true);

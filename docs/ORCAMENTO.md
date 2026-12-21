@@ -36,3 +36,25 @@ Tudo registado no tbl_log (Tabela tbl_Orcamento).
 ## Exportar
 «Exportar Excel»: folha resumo no formato do modelo (por mês Realizado · Orçamento · Progresso, e Geral) e uma folha por
 secção com Rubrica · Descrição · meses · método · motivo do ajuste.
+
+## Conferência com o extracto (realidade bancária)
+- Por conta e mês com extracto completo: débitos do banco (sem transferências entre contas do Grupo, detectadas por
+  débito/crédito do mesmo valor em contas do Grupo até 2 dias) − saídas registadas nessa conta − débitos próprios do
+  banco já contados. A diferença positiva entra em «OUTROS FSE · Saídas do extracto sem registo na Tesouraria»; o que
+  foi registado a mais num mês abate aos meses seguintes da mesma conta (diferenças de calendário). Créditos: o mesmo
+  por empresa → «OUTROS SERVIÇOS · Entradas do extracto sem registo na Tesouraria».
+- Próprios do banco (quando não há saída registada na mesma conta, mesmo valor, ±7 dias): encargos bancários,
+  prestações/juros, salários pagos em massa e movimentos conciliados com o RH, INSS, impostos (e-Tributação, IVA,
+  IRPS, IRPC).
+- Previsão das diferenças: o valor do último mês conferido (método «conferência»).
+- Intragrupo: fornecedor/cliente que é empresa do Grupo — conta na empresa, sai do consolidado.
+- Investimentos pontuais não se projectam («a planear»). Linhas em que o extracto pesa ≥ 30% acabam o histórico no
+  último extracto.
+
+## Validação (dados reais, Dezembro 2026)
+- Saídas do realizado = débitos do banco em Jan–Mai 2026 (100%); Jun 145% e Jul 93% por saídas registadas em Junho
+  ainda não debitadas até Julho.
+- Retroteste (prever 3 meses a partir de um corte e comparar): com corte em Agosto, viés das saídas +12% / FSE −1%;
+  entradas −16% a +13%; erro mensal por empresa×secção 45–55% (pagamentos irregulares), sempre abaixo dos métodos
+  ingénuos (média dos 3 meses / último mês).
+- Gastos com pessoal previstos para 2027 ≈ 5,1 M MT/mês; folha do RH 2026: 4,4–5,6 M/mês líquidos (média 5,1 M).
