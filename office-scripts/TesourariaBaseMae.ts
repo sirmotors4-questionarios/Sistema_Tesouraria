@@ -299,7 +299,7 @@ function main(workbook: ExcelScript.Workbook, pedido: string): Resultado {
       if (!TABELAS[nome] && !externa) return fim("PEDIDO_INVALIDO", "Tabela desconhecida: " + nome);
       const t = workbook.getTable(nome);
       if (!t) { if (!externa) tabelas.push({ tabela: nome, colunas: TABELAS[nome].colunas.slice(), linhas: [] }); continue; }
-      const tudo = t.getRange().getValues() as Valor[][]; // cabeçalho + corpo numa só leitura
+      const tudo = lerTabelaInteira(t); // cabeçalho + corpo numa só leitura por tabela
       const colunas = tudo[0].map((v) => String(v));
       let linhas = tudo.slice(1).filter((l) => l.some((v) => texto(v) !== ""));
       // Do registo (tbl_log) só interessam ao site os fechos e as anulações de conciliações
@@ -748,7 +748,7 @@ function registarLog(workbook: ExcelScript.Workbook, entradas: EntradaLog[]): bo
   const fmt = (c: string) => (c === "Nr" ? "General" : c === "Data" ? "dd/mm/yyyy" : c === "Hora" ? "hh:mm:ss" : "@");
   const val = (c: string, v: unknown): Valor => (c === "Nr" ? Number(v) : c === "Data" ? serie(v, false) : c === "Hora" ? Number(texto(v).split(":").reduce((n, x, i) => n + Number(x) / [24, 1440, 86400][i], 0).toFixed(8)) : texto(v));
   const rg = tab.folha.getRangeByIndexes(tab.l0 + tab.n, tab.c0, regs.length, tab.cab.length);
-  rg.setNumberFormats(regs.map(() => tab.cab.map(fmt)));
+  rg.setNumberFormats(regs.map(() => tab.cab.map((c) => fmt(c))));
   rg.setValues(regs.map((o) => tab.cab.map((c) => val(c, o[c]))));
   const total = tab.n + regs.length;
   tab.t.resize(tab.folha.getRangeByIndexes(tab.l0 - 1, tab.c0, total + 1, tab.cab.length));
@@ -1183,6 +1183,11 @@ function fundo(workbook: ExcelScript.Workbook, p: Registo, r: Resultado): { codi
     return erro("OK", "Fundo " + id + " fechado" + (a.apto ? "" : " por override") + " (" + ls.length + " lançamento(s))" + (repos ? "; requisição de reposição criada (Pendente, para despachar)." : "."));
   }
   return erro("PEDIDO_INVALIDO", "accao deve ser gravar, reforco, gestor, nova_despesa, documentos, controlo, fechar ou reabrir.");
+}
+
+// Uma leitura por tabela (cabeçalho + corpo). Fora do ciclo da consulta: cada tabela pedida é lida uma única vez.
+function lerTabelaInteira(t: ExcelScript.Table): Valor[][] {
+  return t.getRange().getValues() as Valor[][];
 }
 
 // ---------- Empréstimos ----------
