@@ -668,3 +668,44 @@ body.tes-a-carregar{overflow:hidden}
 #conc-procura-res{border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin:8px 0}
 .inv-procura-cab{display:flex;gap:10px;align-items:baseline}.inv-procura-cab .text-btn{margin-left:auto}
 #conc-procura-res summary{cursor:pointer;font-weight:600;margin:6px 0}
+/* Orçamento de tesouraria */
+.orc-filtros{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin-bottom:8px}
+.orc-filtros label{display:flex;flex-direction:column;font-size:12px;gap:3px}
+.orc-estado{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}
+.orc-chip{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:#f1f5f9;color:#334155}
+.orc-chip.ok{background:#dcfce7;color:#166534}.orc-chip.rasc{background:#fef3c7;color:#92400e}.orc-chip.novo{background:#e0e7ff;color:#3730a3}
+.orc-aviso{color:#92400e;margin:2px 0}
+.orc-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:10px 0}
+.orc-kpi{border:1px solid #e2e8f0;border-radius:12px;padding:10px 14px;background:#fff}
+.orc-kpi span{display:block;font-size:12px;color:#64748b}.orc-kpi strong{font-size:18px}
+.orc-kpi.neg strong{color:#b91c1c}.orc-kpi.entradas strong{color:#047857}
+.orc-wrap{max-height:70vh;overflow:auto}
+.orc-tab{border-collapse:separate;border-spacing:0;font-size:12px;min-width:1300px;width:100%}
+.orc-tab th,.orc-tab td{padding:4px 6px;border-bottom:1px solid #eef2f7;white-space:nowrap}
+.orc-tab thead th{position:sticky;top:0;background:#f8fafc;z-index:2;font-size:11px;text-align:right}
+.orc-tab thead th small{display:block;font-weight:400;color:#64748b}
+.orc-tab thead th.orc-rub,.orc-tab tbody th{text-align:left;position:sticky;left:0;background:#fff;z-index:1;min-width:280px;max-width:340px;overflow:hidden;text-overflow:ellipsis}
+.orc-tab thead th.orc-rub{z-index:3;background:#f8fafc}
+.orc-tab td.orc-prev{background:#f0f7ff;color:#1e3a8a}
+.orc-tab .neg{color:#b91c1c}
+.orc-sec th{background:#0f172a!important;color:#fff;font-weight:700;letter-spacing:.02em}
+.orc-rubrica{cursor:pointer}.orc-rubrica th{font-weight:600}.orc-rubrica:hover td,.orc-rubrica:hover th{background:#f8fafc}
+.orc-rubrica small{color:#94a3b8;font-weight:400}
+.orc-seta{border:0;background:none;cursor:pointer;width:18px;padding:0;color:#475569}
+.orc-linha{cursor:pointer}.orc-linha th{padding-left:26px;font-weight:400}.orc-linha:hover td,.orc-linha:hover th{background:#fffbeb}
+.orc-linha.ajustada th{border-left:3px solid #f59e0b}
+.orc-total th,.orc-total td{font-weight:700;border-top:2px solid #cbd5e1}
+.orc-res th,.orc-res td{font-weight:700;background:#f8fafc}
+.orc-metodo{display:inline-block;font-size:10px;padding:1px 6px;border-radius:999px;margin-right:6px;background:#e2e8f0;color:#334155;text-transform:uppercase;letter-spacing:.03em}
+.orc-metodo.m-fixo{background:#dcfce7;color:#166534}.orc-metodo.m-variável{background:#dbeafe;color:#1e40af}.orc-metodo.m-periódico{background:#ede9fe;color:#5b21b6}
+.orc-metodo.m-pontual{background:#f1f5f9;color:#64748b}.orc-metodo.m-manual{background:#fef3c7;color:#92400e}.orc-metodo.m-agregado{background:#e0f2fe;color:#075985}
+.orc-prog{display:block;font-size:9px}.orc-prog.acima{color:#b91c1c}.orc-prog.abaixo{color:#047857}
+.orc-graf{width:100%;height:auto;margin:6px 0}.orc-graf rect.real{fill:#257de0}.orc-graf rect.prev{fill:#93c5fd}.orc-graf text{font-size:9px;fill:#64748b}
+.orc-aj{display:flex;flex-direction:column;gap:6px;font-size:13px}
+.orc-aj-meses{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.orc-aj-meses label{display:flex;flex-direction:column;font-size:11px}.orc-aj-meses input{width:100%}
+.orc-aj-motivo{display:flex;flex-direction:column}
+.orc-aj>label{display:flex!important;flex-direction:row!important;align-items:center;gap:6px;font-size:13px}
+.orc-aj>label input[type="radio"]{width:auto;margin:0}
+.orc-aj .orc-aj-meses label{display:flex;flex-direction:column}
+.orc-aj .orc-aj-motivo{display:flex!important;flex-direction:column!important;align-items:stretch}
