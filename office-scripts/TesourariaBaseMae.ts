@@ -748,7 +748,7 @@ function registarLog(workbook: ExcelScript.Workbook, entradas: EntradaLog[]): bo
   const fmt = (c: string) => (c === "Nr" ? "General" : c === "Data" ? "dd/mm/yyyy" : c === "Hora" ? "hh:mm:ss" : "@");
   const val = (c: string, v: unknown): Valor => (c === "Nr" ? Number(v) : c === "Data" ? serie(v, false) : c === "Hora" ? Number(texto(v).split(":").reduce((n, x, i) => n + Number(x) / [24, 1440, 86400][i], 0).toFixed(8)) : texto(v));
   const rg = tab.folha.getRangeByIndexes(tab.l0 + tab.n, tab.c0, regs.length, tab.cab.length);
-  rg.setNumberFormats(regs.map(() => tab.cab.map(fmt)));
+  rg.setNumberFormats(regs.map(() => tab.cab.map((c) => fmt(c))));
   rg.setValues(regs.map((o) => tab.cab.map((c) => val(c, o[c]))));
   const total = tab.n + regs.length;
   tab.t.resize(tab.folha.getRangeByIndexes(tab.l0 - 1, tab.c0, total + 1, tab.cab.length));
