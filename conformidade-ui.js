@@ -27,7 +27,7 @@
     const classificar = C ? (m) => (C.encargoBancario?.(m) ? "encargo" : C.fechoTPA?.(m) ? "fecho" : null) : () => null;
     return {registos: c.registos(), pagamentos: c.tabela("tblPagamentos"), movimentos: c.tabela("tbl_MovimentosBancarios"), conciliacao: c.tabela("tbl_ConciliacaoBancaria"),
       contas: c.contas(), despachos: D ? D.despachosDaBase(c.tabela("tbl_Despachos"), c.tabela("tbl_DespachoLinhas")) : [], saldosMapa: c.tabela("tbl_SaldosMapa"),
-      mapa: c.tabela("tbl_MapaDespachos"), hoje: hoje(), de: p.de, ate: p.ate, classificar};
+      mapa: c.tabela("tbl_MapaDespachos"), fundosCiclos: c.tabela("tbl_FundosCiclos"), hoje: hoje(), de: p.de, ate: p.ate, classificar};
   }
   // Avaliação partilhada (módulo e avisos), recalculada quando a base ou o período mudam
   function resultado() {

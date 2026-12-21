@@ -121,7 +121,7 @@
     const porSair = P ? P.porSair(registos, despachos, contas, h).map((i) => ({...i, empresa: G.empresaOficial(i.empresa, empresas)})) : [];
     const comp = G.compromissos({porSair, registos, empresas, hoje: h, empresa: emp});
     const liqEmp = emp ? (liq.porEmpresa.find((e) => e.empresa === emp)?.saldo || 0) : liq.total;
-    const prev = G.previsao({liquidezHoje: liqEmp, porSair, pendentes: registos.filter((r) => /^pendente$/i.test(String(r.estado || "").trim())).map((r) => ({...r, empresaOficial: G.empresaOficial(r.empresa, empresas)})),
+    const prev = G.previsao({liquidezHoje: liqEmp, porSair, pendentes: registos.filter((r) => /^pendente$/i.test(String(r.estado || "").trim()) && !(r.idFundo && !/^fundo( de)? maneio/i.test(String(r.categoria || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")))).map((r) => ({...r, empresaOficial: G.empresaOficial(r.empresa, empresas)})),
       saidas, entradas, registos, hoje: h, incluirPendentes: opc.pendentes, incluirAntigos: opc.antigos, empresa: emp, evolucao: liq.evolucao});
     const facI = G.fac({faturas: c.tabela("tbl_Faturas"), recibos: c.tabela("tbl_Recibos"), liquidacoes: c.tabela("tbl_Liquidacoes"), recebimentos: c.tabela("tbl_recebimentos"), empresas, per, empresa: emp, hoje: h});
     let chs = [], provisorias = 0, concPct = null;

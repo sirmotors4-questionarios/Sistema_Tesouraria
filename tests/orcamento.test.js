@@ -124,3 +124,16 @@ test("entrega de fundo de maneio conciliada reparte-se pelas despesas do fundo; 
     conciliacoes: [{ID_Movimento: "a", Tipo_Documento: "pagamento", ID_Documento: "P1", Valor: 1000, Data_Banco: "2026-03-02"}]});
   assert.deepEqual(r.factos.map((f) => [f.linha, f.valor]).sort(), [["Combustível", 600], ["Fundo de maneio por justificar", 100], ["Material de Escritório", 300]]);
 });
+
+test("fundo com reforço: as despesas repartem-se pelas entregas (sem contar duas vezes)", () => {
+  const empresas = [{ID_Empresa: "E1", Nome_Empresa: "SIR"}], contas = [{ID_Conta: "K1", ID_Empresa: "E1"}];
+  const r = O.factosConciliados({empresas, contas,
+    registos: [{idDocumento: "F1", empresa: "SIR", categoria: "Fundo Maneio", idFundo: "FND-A-0001", despacho: "DES-1", valor: 1000},
+      {idDocumento: "F2", empresa: "SIR", categoria: "Fundo Maneio", idFundo: "FND-A-0001", despacho: "DES-2", valor: 500},
+      {idDocumento: "D1", empresa: "SIR", categoria: "Combustível", sector: "Administração e Finanças", idFundo: "FND-A-0001", valor: 1200}],
+    pagamentos: [{ID_Pagamento: "P1", ID_Despesa: "F1"}, {ID_Pagamento: "P2", ID_Despesa: "F2"}],
+    movimentos: [{ID_Movimento: "a", ID_Conta: "K1", Data_Movimento: "2026-03-02", Valor: -1000}, {ID_Movimento: "b", ID_Conta: "K1", Data_Movimento: "2026-03-20", Valor: -500}],
+    conciliacoes: [{ID_Movimento: "a", Tipo_Documento: "pagamento", ID_Documento: "P1", Valor: 1000, Data_Banco: "2026-03-02"}, {ID_Movimento: "b", Tipo_Documento: "pagamento", ID_Documento: "P2", Valor: 500, Data_Banco: "2026-03-20"}]});
+  const soma = (l) => Math.round(r.factos.filter((f) => f.linha === l).reduce((t, f) => t + f.valor, 0));
+  assert.deepEqual([soma("Combustível"), soma("Fundo de maneio por justificar")], [1200, 300]);
+});

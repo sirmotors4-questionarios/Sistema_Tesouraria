@@ -210,7 +210,8 @@
   function compromissos({porSair = [], registos = [], empresas, hoje, empresa = ""}) {
     const f = (e) => !empresa || empresaOficial(e, empresas) === empresa;
     const ps = porSair.filter((i) => f(i.empresa));
-    const pend = (registos || []).filter((r) => chave(r.estado) === "pendente" && num(r.valor) > 0 && f(r.empresa)).map((r) => ({...r, idade: iso(r.data) ? dias(hoje, iso(r.data)) : 0, valorN: num(r.valor)}));
+    // Despesas de um fundo de maneio já foram pagas com o dinheiro entregue ao gestor: não são compromissos por pagar
+    const pend = (registos || []).filter((r) => chave(r.estado) === "pendente" && num(r.valor) > 0 && f(r.empresa) && !(texto(r.idFundo) && !/^fundo( de)? maneio/.test(chave(r.categoria)))).map((r) => ({...r, idade: iso(r.data) ? dias(hoje, iso(r.data)) : 0, valorN: num(r.valor)}));
     const faixas = [["0–30 dias", 0, 30], ["31–60 dias", 31, 60], ["61–90 dias", 61, 90], ["Mais de 90 dias", 91, 1e9]];
     const antiguidade = (lista, idade) => faixas.map(([nome, a, b]) => { const l = lista.filter((x) => idade(x) >= a && idade(x) <= b); return {nome, n: l.length, valor: r2(l.reduce((s, x) => s + (x.valorN ?? x.valor), 0))}; });
     const prioridade = new Map();

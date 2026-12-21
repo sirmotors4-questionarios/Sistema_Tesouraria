@@ -37,6 +37,7 @@
     {id: "despachos", nome: "Despachos", ecra: "despachos"},
     {id: "saidas", nome: "Saídas e pagamentos", ecra: "pagamentos"},
     {id: "conciliacao", nome: "Conciliação", ecra: "conciliacao"},
+    {id: "fundos", nome: "Fundos de maneio", ecra: "fundos"},
   ]);
   const GRAV = Object.freeze({critico: 3, atencao: 2, info: 1});
 
@@ -63,6 +64,11 @@
     {id: "S2", dominio: "saidas", gravidade: "critico", titulo: "Saída que não aparece no banco", porque: "O extracto da conta já cobre a data e não há débito com esse valor: o pagamento não saiu, saiu de outra conta ou com outro valor.", caminho: "Verifique a conta e o valor; se o cheque não foi levantado, volte a «Aguardando Saída»."},
     {id: "S3", dominio: "saidas", gravidade: "atencao", titulo: "Saída sem conta", porque: "Não se sabe de que conta saiu: não entra no saldo da conta nem na conciliação.", caminho: "Indique a conta em Pagamentos e Saídas."},
     {id: "C1", dominio: "conciliacao", gravidade: "atencao", titulo: "Saída por conciliar com débito correspondente", porque: "O banco tem o débito mas a ligação não está gravada: o controlo fica por fechar.", caminho: "Corra a Conciliação e grave as ligações sugeridas."},
+    {id: "F1", dominio: "fundos", gravidade: "atencao", titulo: "Entrega de fundo por abrir há mais de 15 dias", porque: "O dinheiro está com o gestor mas não há fundo: as despesas pagas com ele não são acompanhadas nem justificadas.", caminho: "Em Fundos de Maneio, crie o fundo (ou junte a entrega como reforço do fundo aberto do gestor)."},
+    {id: "F2", dominio: "fundos", gravidade: "atencao", titulo: "Fundo aberto há mais de 45 dias sem prestação de contas", porque: "Dinheiro da empresa fora do controlo da Tesouraria por muito tempo.", caminho: "Peça a prestação de contas ao gestor e registe-a no fundo."},
+    {id: "F3", dominio: "fundos", gravidade: "critico", titulo: "Despesa do fundo também despachada ou paga pelo banco", porque: "A despesa foi paga com o dinheiro do fundo e de novo pelo banco: pagamento em duplicado.", caminho: "Retire a despesa do fundo ou anule o despacho / a saída bancária."},
+    {id: "F4", dominio: "fundos", gravidade: "atencao", titulo: "Despesa do fundo anterior à entrega", porque: "O gestor não podia ter pago com um fundo que ainda não tinha recebido: data errada ou despesa de outro fundo.", caminho: "Corrija a data da despesa ou retire-a deste fundo."},
+    {id: "F5", dominio: "fundos", gravidade: "info", titulo: "Fundo fechado por override", porque: "Fechou-se sem justificação completa: a Direcção deve conhecer cada caso.", caminho: "Veja o motivo e quem autorizou no fundo; complete os documentos em falta."},
     {id: "C2", dominio: "conciliacao", gravidade: "info", titulo: "Conciliada com datas afastadas", porque: "Mais de 10 dias entre a data registada e a do banco: a data de saída registada está errada.", caminho: "Corrija a data de saída para a data do banco."},
   ]);
   const REGRA = new Map(REGRAS.map((r) => [r.id, r]));
@@ -71,7 +77,10 @@
    * (tbl_MovimentosBancarios), conciliacao (tbl_ConciliacaoBancaria), contas, despachos (TES_DESPACHOS.despachosDaBase),
    * saldosMapa, hoje, de, ate, classificar (m → "encargo"|"fecho"|null; opcional)} */
   function avaliar(base) {
-    const {registos = [], pagamentos = [], movimentos = [], conciliacao = [], contas = [], despachos = [], saldosMapa = [], hoje, classificar = () => null} = base;
+    const {registos = [], pagamentos = [], movimentos = [], conciliacao = [], contas = [], despachos = [], saldosMapa = [], hoje, classificar = () => null, fundosCiclos = []} = base;
+    // Despesas pagas por um fundo de maneio: não passam por despacho nem pelo banco (regras próprias F*)
+    const ehFundoMan = (r) => /^fundo( de)? maneio/.test(chave(r.categoria));
+    const doFundo = (r) => (!!texto(r.idFundo) && !ehFundoMan(r)) || /^fundo( de)? maneio$/.test(chave(r.meio));
     const de = base.de || "0000", ate = base.ate || "9999";
     const noPer = (d) => !!d && d >= de && d <= ate;
     // Início do sistema: a primeira requisição registada. Movimentos bancários anteriores não se exigem documentados.
@@ -187,7 +196,7 @@
       }
       const dd = iso(r.dataDespacho), ds = iso(r.dataSaida);
       if ((dd && d && dias(d, dd) > 1) || (ds && dd && dias(dd, ds) > 1)) add("L5", {...ref(r), valor: v, detalhe: "Requisição " + (d || "—") + " · despacho " + (dd || "—") + " · saída " + (ds || "—")});
-      if (pago(r)) {
+      if (pago(r) && !doFundo(r)) {
         ["L3", "L4", "D1"].forEach((k2) => aval.set(k2, aval.get(k2) + 1));
         const ps = pagsPorDespesa.get(id) || [];
         if (!ds && !ps.some((p) => iso(p.Data_Pagamento))) add("L3", {...ref(r), valor: v, destino: "pagamentos"});
@@ -196,7 +205,7 @@
         if (ps.length && Math.abs(somaPag - cent(v)) > 100) add("L6", {...ref(r), valor: Math.abs(somaPag / 100 - v), detalhe: "Despesa " + r2(v) + " · pago " + r2(somaPag / 100)});
         if (!texto(r.despacho) && !linhaDe.has(id)) add("D1", {...ref(r), valor: v, destino: "despachos"});
       }
-      if (chave(r.estado) === "pendente") { aval.set("L7", aval.get("L7") + 1); if (d && dias(hoje, d) > 60) add("L7", {...ref(r), valor: v, detalhe: dias(hoje, d) + " dias"}); }
+      if (chave(r.estado) === "pendente" && !doFundo(r)) { aval.set("L7", aval.get("L7") + 1); if (d && dias(hoje, d) > 60) add("L7", {...ref(r), valor: v, detalhe: dias(hoje, d) + " dias"}); }
       if (chave(r.estado) === "aguardando saida") {
         ["D2", "D3"].forEach((k2) => aval.set(k2, aval.get(k2) + 1));
         const l = linhaDe.get(id);
@@ -238,6 +247,34 @@
       const forn = new Set(rs.map((r) => chave(r.fornecedor).split(" ").slice(0, 2).join(" ")).filter((f) => f && !/levant/.test(f)));
       if (forn.size > 1 && rs.some((r) => noPer(iso(r.data)))) for (const r of rs) add("D6", {...ref(r), valor: num(r.valor), detalhe: "Cheque " + nr + " em " + forn.size + " fornecedores"});
     });
+
+    // ---------- Fundos de maneio ----------
+    {
+      const cicloDe = new Map(fundosCiclos.map((c) => [texto(c.ID_Fundo), c]));
+      const fundos = new Map();
+      for (const r of registos) { const f = texto(r.idFundo); if (f) (fundos.get(f) || fundos.set(f, []).get(f)).push(r); }
+      for (const r of registos) {
+        if (!ehFundoMan(r) || texto(r.idFundo) || !pago(r)) continue;
+        const d = iso(r.dataSaida) || iso(r.data); if (!noPer(d)) continue;
+        aval.set("F1", aval.get("F1") + 1);
+        if (dias(hoje, d) > 15) add("F1", {...ref(r), valor: num(r.valor), destino: "fundos", descricao: texto(r.requisitadoPor) || "(sem gestor)", detalhe: dias(hoje, d) + " dias"});
+      }
+      fundos.forEach((ls, f) => {
+        const ents = ls.filter(ehFundoMan), ent = ents.filter((r) => texto(r.despacho))[0] || ents[0];
+        if (!ent || !noPer(iso(ent.data))) return;
+        const c = cicloDe.get(f) || {}, fechado = ls.some((r) => chave(r.estadoFundo) === "fechado"), d0 = iso(ent.data);
+        const base_ = {id: "fundo:" + f, ref: f, descricao: texto(ent.requisitadoPor), empresa: texto(ent.empresa), data: d0, destino: "fundos"};
+        ["F2", "F5"].forEach((k) => aval.set(k, aval.get(k) + 1));
+        if (!fechado && !texto(c.Data_Prestacao_Contas) && d0 && dias(hoje, d0) > 45) add("F2", {...base_, valor: num(ent.valor), detalhe: dias(hoje, d0) + " dias desde a entrega"});
+        if (fechado && /^sim$/i.test(texto(c.Override_Reposicao))) add("F5", {...base_, valor: num(ent.valor), detalhe: texto(c.Motivo_Override_Reposicao) + " · " + texto(c.Autorizado_Por)});
+        for (const r of ls.filter((x) => !ehFundoMan(x) || (ents.length > 1 && x !== ent && !texto(x.despacho)))) {
+          if (ehFundoMan(r)) continue;
+          ["F3", "F4"].forEach((k) => aval.set(k, aval.get(k) + 1));
+          if (texto(r.despacho) || iso(r.dataSaida) || (pagsPorDespesa.get(texto(r.idDocumento)) || []).length) add("F3", {...ref(r), valor: num(r.valor), destino: "fundos", detalhe: "Fundo " + f + (texto(r.despacho) ? " · despacho " + texto(r.despacho) : "") + (iso(r.dataSaida) ? " · saída " + iso(r.dataSaida) : "")});
+          if (iso(r.data) && d0 && iso(r.data) < d0) add("F4", {...ref(r), valor: num(r.valor), destino: "fundos", detalhe: "Despesa " + iso(r.data) + " · entrega " + d0 + " (" + f + ")"});
+        }
+      });
+    }
 
     // ---------- Saídas e conciliação ----------
     const debitosLivres = new Map();

@@ -129,10 +129,12 @@
     for (const d of despachos || []) for (const l of d.linhas) if (viva(d, l)) m.set(l.idDespesa, d);
     return m;
   }
-  // Despesas pendentes disponíveis para agrupar: estado Pendente, sem nº de despacho e fora de outro despacho.
+  // Despesas pendentes disponíveis para agrupar: estado Pendente, sem nº de despacho, fora de outro despacho e de fundos de maneio.
   function despesasPendentes(registos, despachos) {
     const ocupadas = despesasOcupadas(despachos);
-    return (registos || []).filter((r) => chave(r.estado) === "pendente" && !texto(r.despacho) && texto(r.idDocumento) && !ocupadas.has(texto(r.idDocumento)));
+    // Despesas já pagas por um fundo de maneio («ID Fundo») não se despacham: seriam pagas duas vezes
+    return (registos || []).filter((r) => chave(r.estado) === "pendente" && !texto(r.despacho) && texto(r.idDocumento) && !ocupadas.has(texto(r.idDocumento))
+      && !(texto(r.idFundo) && !/^fundo( de)? maneio/.test(chave(r.categoria))));
   }
   const numerosAgrupados = (despachos) => new Set((despachos || []).map((d) => d.numero).filter(Boolean));
   // Despesas que pertencem a um despacho agrupado (vivo): não aparecem nos espontâneos, mesmo com nº de despacho próprio
