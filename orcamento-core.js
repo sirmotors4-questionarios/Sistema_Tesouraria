@@ -218,6 +218,7 @@
     const movPorId = new Map((movimentos || []).map((m) => [texto(m.ID_Movimento), m]));
     const pagPorId = new Map((pagamentos || []).map((p) => [texto(p.ID_Pagamento), p]));
     const regPorDespesa = new Map((registos || []).map((r) => [texto(r.idDocumento), r]));
+    const despesasPorFundo = new Map(); for (const r of registos || []) { const f = texto(r.idFundo); if (f) (despesasPorFundo.get(f) || despesasPorFundo.set(f, []).get(f)).push(r); }
     const recPorId = new Map((recibos || []).map((r) => [texto(r.ID_Recibo).toUpperCase(), r]));
     const recebPorChave = new Map();
     for (const r of recebimentos || []) { const k = [texto(r.Empresa), texto(r["Tipo Doc Recibo"]), texto(r["Ano Recibo"]), texto(r["Nr Recibo"])].join("|").toUpperCase(); if (!/\|\|/.test(k)) recebPorChave.set(k, r); }
@@ -230,8 +231,20 @@
       const empConc = empConta.get(b.conta) || "Sem empresa";
       if (tipo === "pagamento" || tipo === "despesa") {
         const p = tipo === "pagamento" ? pagPorId.get(id) : null, r = regPorDespesa.get(texto(p ? p.ID_Despesa : id)) || {};
+        // Entrega de um fundo de maneio: reparte-se pelas despesas do fundo (categoria de cada uma); o que o gestor
+        // ainda não gastou fica em «Fundo de maneio por justificar»
+        const fundo = texto(r.idFundo);
+        if (fundo && /fundo( de)? maneio/.test(chave(r.categoria))) {
+          const ds = (despesasPorFundo.get(fundo) || []).filter((d) => d !== r), gasto = ds.reduce((t, d) => t + Math.abs(num(d.valor)), 0), k = gasto > v ? v / gasto : 1;
+          const emp = empresaOficial(r.empresa, oficiais) !== "Sem empresa" ? empresaOficial(r.empresa, oficiais) : empConc;
+          for (const d of ds) { const cd = classificarSaida(d, ""); const vd = r2(Math.abs(num(d.valor)) * k); if (!cd.seccao || !vd) continue;
+            out.push({...b, empresa: empresaOficial(d.empresa, oficiais) !== "Sem empresa" ? empresaOficial(d.empresa, oficiais) : emp, valor: vd, fonte: "Conciliado (fundo de maneio " + fundo + ")", regularidade: texto(d.regularidade), tipoCusto: texto(d.tipoCusto), contraparte: texto(d.fornecedor) || fundo, ...cd}); }
+          const resto = r2(v - Math.min(v, gasto));
+          if (resto > 0) out.push({...b, empresa: emp, valor: resto, fonte: "Conciliado (fundo de maneio " + fundo + ")", regularidade: "", tipoCusto: "", contraparte: texto(r.requisitadoPor) || fundo, seccao: "FSE", rubrica: "OUTROS FSE", linha: "Fundo de maneio por justificar"});
+          continue;
+        }
         const cls = classificarSaida(r, texto(p?.Observacoes));
-        if (!cls.seccao) continue; // fundo de maneio, acertos, transferências internas
+        if (!cls.seccao) continue; // fundo de maneio sem fundo, acertos, transferências internas
         out.push({...b, empresa: empresaOficial(r.empresa, oficiais) !== "Sem empresa" ? empresaOficial(r.empresa, oficiais) : empConc, valor: v, fonte: "Conciliado (saída)", regularidade: texto(r.regularidade), tipoCusto: texto(r.tipoCusto), contraparte: texto(r.fornecedor) || texto(c.Documento), ...cls});
       } else if (tipo === "salario") {
         out.push({...b, empresa: empresaOficial(texto(c.Empresa_RH), oficiais), valor: v, fonte: "Conciliado (salários)", regularidade: "Mensal", tipoCusto: "Custos Fixos", contraparte: texto(c.Documento),

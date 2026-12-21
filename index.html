@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-MZ"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#114736"><title>Tesouraria | Grupo SIR</title><link rel="stylesheet" href="./styles.css?v=20261221-3"></head>
+<html lang="pt-MZ"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#114736"><title>Tesouraria | Grupo SIR</title><link rel="stylesheet" href="./styles.css?v=20261221-4"></head>
 <body><div class="shell"><aside class="sidebar"><div class="brand"><div class="symbol">S</div><div><b>GRUPO SIR</b><small>Sistema de Tesouraria</small></div></div><p class="side-caption">GESTÃO FINANCEIRA</p><nav aria-label="Menu principal">
 <div class="nav-group-label">VISÃO GERAL</div>
 <button data-view="dashboard" class="nav active">◫ <span>Painel Geral</span></button>
@@ -75,7 +75,10 @@
 <div class="dsp-tabs" role="tablist" aria-label="Pagamentos e saídas"><button type="button" role="tab" class="dsp-tab active" data-pg-tab="porsair" aria-selected="true">Por sair <span id="pg-n-porsair"></span></button><button type="button" role="tab" class="dsp-tab" data-pg-tab="pagamentos" aria-selected="false">Pagamentos <span id="pg-n-prov"></span></button><button type="button" role="tab" class="dsp-tab" data-pg-tab="cheques" aria-selected="false">Cheques <span id="pg-n-cheques"></span></button></div>
 <div id="pg-conteudo"></div>
 </section>
-<section id="fundos" class="view" aria-label="Fundos de Maneio"><div class="section-top"><div><h2>Fundos de Maneio</h2><p>Atribuição e controlo de fundos por responsável</p></div><span class="module-status">Estrutura prevista</span></div><div class="panel module-preview"><div class="module-intro"><strong>Mapa funcional do módulo</strong><span>Visualização da organização prevista. Não efectua operações financeiras nesta fase.</span></div><div class="module-capabilities"><article><span>01</span><p>Reforços, movimentos e prestação de contas</p></article><article><span>02</span><p>Despesas suportadas por documentos</p></article><article><span>03</span><p>Saldos e diferenças por regularizar</p></article></div><p class="module-source"><strong>Origem no modelo FAC/TES:</strong> Fundo de Maneio (TES) · Fundo · Despesas (TES)</p></div></section>
+<section id="fundos" class="view" aria-label="Fundos de Maneio"><div class="section-top"><div><h2>Fundos de Maneio</h2><p>Como no formulário Despachos → Fundo: o fundo nasce da entrega «Fundo Maneio» paga ao gestor e junta as despesas pendentes. Com o controlo do Sistema Central: só justifica a despesa com documento válido, e só se fecha um fundo verificado (ou com override autorizado).</p></div><div class="actions"><button type="button" class="btn" id="fm-tolerancia" title="Valor por justificar tolerado para fechar um fundo">Tolerância: 0,00 MT</button></div></div>
+<div class="panel"><div class="orc-filtros"><label>Estado<select id="fm-estado"><option value="">Todos</option><option value="Por abrir">Por abrir</option><option value="Aberto" selected>Aberto</option><option value="Fechado">Fechado</option></select></label><label>Empresa<select id="fm-empresa"><option value="">Todas</option></select></label><label>Gestor<select id="fm-gestor"><option value="">Todos</option></select></label><label>Ano<select id="fm-ano"><option value="">Todos</option></select></label><label>Mês<select id="fm-mes"><option value="">Todos</option></select></label><label>Procurar<input type="search" id="fm-busca" placeholder="Fundo, fornecedor, documento…"></label></div>
+<p class="note" id="fm-status" role="status"></p><div class="orc-kpis" id="fm-kpis"></div><div class="table-wrap" id="fm-lista"></div></div>
+<aside id="fm-ficha" class="conc-ficha fm-ficha" hidden tabindex="-1" aria-label="Fundo de maneio"></aside></section>
 <section id="facturacao" class="view" aria-label="Facturação"><div class="section-top"><div><h2>Facturação</h2><p>Facturas e notas de crédito importadas do PRIMAVERA e validadas na base mãe.</p></div><span class="module-status bm-estado"></span></div>
 <div class="bm-importador" data-tipo="faturas"></div>
 <div class="panel"><div class="panel-head"><h3>Documentos na base mãe</h3><div class="actions"><input type="search" id="bm-fat-pesquisa" class="bm-pesquisa" placeholder="Documento, cliente ou NUIT"><select id="bm-fat-estado" class="bm-filtro"><option value="">Todos os estados</option><option>Em aberto</option><option>Vencido</option><option>Parcial</option><option>Parcial vencido</option><option>Liquidado</option><option>Crédito</option></select><button type="button" class="btn" id="bm-fat-csv">Exportar CSV</button></div></div>
@@ -137,20 +140,20 @@
 <dialog id="dsp-ficha" class="dsp-dialog" aria-labelledby="dsp-ficha-titulo"><form method="dialog"><div class="dsp-ficha-cab"><div><small id="dsp-ficha-sub">REQUISIÇÃO</small><h3 id="dsp-ficha-titulo"></h3></div><button type="submit" class="dsp-fechar" aria-label="Fechar">×</button></div><div id="dsp-ficha-corpo"></div><div class="dialog-actions" id="dsp-ficha-accoes"></div></form></dialog>
 <dialog id="dsp-cores" class="dsp-dialog" aria-labelledby="dsp-cores-titulo"><form method="dialog"><div class="dsp-ficha-cab"><div><small>DEFINIÇÕES</small><h3 id="dsp-cores-titulo">Cor de cada empresa</h3></div><button type="submit" class="dsp-fechar" aria-label="Fechar">×</button></div><p class="note">A cor identifica a empresa em cada despesa dos despachos.</p><div id="dsp-cores-lista" class="dsp-cores-lista"></div><p class="note" id="dsp-cores-estado" role="status"></p><div class="dialog-actions"><button type="button" class="btn" id="dsp-cores-repor">Repor cores automáticas</button><button type="button" class="btn btn-primary" id="dsp-cores-gravar">Guardar cores</button></div></form></dialog>
 <div id="dsp-toast" class="dsp-toast" role="status" aria-live="polite" hidden></div>
-<script src="./carregamento.js?v=20261221-3"></script><script src="./utilizador.js?v=20261221-3"></script><script src="./config.js?v=20261221-3"></script><script src="./tesouraria-data.js?v=20261221-3"></script><script src="./tesouraria-api.js?v=20261221-3"></script><script src="./app.js?v=20261221-3" defer></script>
-<script src="./conciliacao-core.js?v=20261221-3" defer></script>
-<script src="./conciliacao-import.js?v=20261221-3" defer></script>
-<script src="./conciliacao-salarios-api.js?v=20261221-3" defer></script><script src="./conciliacao-salarios-core.js?v=20261221-3" defer></script><script src="./conciliacao-ui.js?v=20261221-3" defer></script>
-<script src="./faturacao-core.js?v=20261221-3" defer></script>
-<script src="./faturacao-ui.js?v=20261221-3" defer></script>
-<script src="./bancos-ui.js?v=20261221-3" defer></script>
-<script src="./despachos-core.js?v=20261221-3" defer></script>
-<script src="./despachos-ui.js?v=20261221-3" defer></script>
-<script src="./mapa-core.js?v=20261221-3" defer></script>
-<script src="./conformidade-core.js?v=20261221-3" defer></script>
-<script src="./conformidade-ui.js?v=20261221-3" defer></script>
-<script src="./gestao-core.js?v=20261221-3" defer></script>
-<script src="./gestao-ui.js?v=20261221-3" defer></script><script src="./orcamento-core.js?v=20261221-3" defer></script><script src="./orcamento-ui.js?v=20261221-3" defer></script>
-<script src="./pagamentos-core.js?v=20261221-3" defer></script>
-<script src="./pagamentos-ui.js?v=20261221-3" defer></script>
-<script src="./mapa-ui.js?v=20261221-3" defer></script></body></html>
+<script src="./carregamento.js?v=20261221-4"></script><script src="./utilizador.js?v=20261221-4"></script><script src="./config.js?v=20261221-4"></script><script src="./tesouraria-data.js?v=20261221-4"></script><script src="./tesouraria-api.js?v=20261221-4"></script><script src="./app.js?v=20261221-4" defer></script>
+<script src="./conciliacao-core.js?v=20261221-4" defer></script>
+<script src="./conciliacao-import.js?v=20261221-4" defer></script>
+<script src="./conciliacao-salarios-api.js?v=20261221-4" defer></script><script src="./conciliacao-salarios-core.js?v=20261221-4" defer></script><script src="./conciliacao-ui.js?v=20261221-4" defer></script>
+<script src="./faturacao-core.js?v=20261221-4" defer></script>
+<script src="./faturacao-ui.js?v=20261221-4" defer></script>
+<script src="./bancos-ui.js?v=20261221-4" defer></script>
+<script src="./despachos-core.js?v=20261221-4" defer></script>
+<script src="./despachos-ui.js?v=20261221-4" defer></script>
+<script src="./mapa-core.js?v=20261221-4" defer></script>
+<script src="./conformidade-core.js?v=20261221-4" defer></script>
+<script src="./conformidade-ui.js?v=20261221-4" defer></script>
+<script src="./gestao-core.js?v=20261221-4" defer></script>
+<script src="./gestao-ui.js?v=20261221-4" defer></script><script src="./orcamento-core.js?v=20261221-4" defer></script><script src="./orcamento-ui.js?v=20261221-4" defer></script><script src="./fundos-core.js?v=20261221-4" defer></script><script src="./fundos-ui.js?v=20261221-4" defer></script>
+<script src="./pagamentos-core.js?v=20261221-4" defer></script>
+<script src="./pagamentos-ui.js?v=20261221-4" defer></script>
+<script src="./mapa-ui.js?v=20261221-4" defer></script></body></html>

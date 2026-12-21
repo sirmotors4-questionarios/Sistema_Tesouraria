@@ -29,7 +29,7 @@ impostos; e saldo de tesouraria previsto (liquidez actual + entradas − saídas
 - Crescimento anual % (filtro) aplica-se ao ano seguinte.
 
 ## Gravar e aprovar
-Por empresa e ano (o consolidado é a soma). `orcamento.gravar` substitui as linhas da empresa × ano; Rascunho /
+Por empresa e ano (o consolidado é a soma). `base.orcamento` (no script: `orcamento.gravar`) substitui as linhas da empresa × ano; Rascunho /
 Aprovado. Um orçamento aprovado fica congelado (o ecrã mostra os valores gravados) e só se regrava com reabrir + motivo.
 Tudo registado no tbl_log (Tabela tbl_Orcamento).
 

@@ -112,3 +112,15 @@ test("base conciliada: só o que está ligado no tbl_ConciliacaoBancaria entra, 
   assert.equal(m.linhas.find((l) => l.linha === "Gas").valores["2026-03"].orcamento, 300);
   assert.match(m.linhas.find((l) => l.linha === "Gas").explicacao, /Base: 1 mês/);
 });
+
+test("entrega de fundo de maneio conciliada reparte-se pelas despesas do fundo; o resto fica por justificar", () => {
+  const empresas = [{ID_Empresa: "E1", Nome_Empresa: "SIR"}], contas = [{ID_Conta: "K1", ID_Empresa: "E1"}];
+  const r = O.factosConciliados({empresas, contas,
+    registos: [{idDocumento: "F1", empresa: "SIR", categoria: "Fundo Maneio", idFundo: "FND-Ana-0001", requisitadoPor: "Ana", valor: 1000},
+      {idDocumento: "D1", empresa: "SIR", categoria: "Combustível", sector: "Administração e Finanças", idFundo: "FND-Ana-0001", valor: 600},
+      {idDocumento: "D2", empresa: "SIR", categoria: "Material de Escritório", sector: "Administração e Finanças", idFundo: "FND-Ana-0001", valor: 300}],
+    pagamentos: [{ID_Pagamento: "P1", ID_Despesa: "F1"}],
+    movimentos: [{ID_Movimento: "a", ID_Conta: "K1", Data_Movimento: "2026-03-02", Valor: -1000, Descricao: "Cheque"}],
+    conciliacoes: [{ID_Movimento: "a", Tipo_Documento: "pagamento", ID_Documento: "P1", Valor: 1000, Data_Banco: "2026-03-02"}]});
+  assert.deepEqual(r.factos.map((f) => [f.linha, f.valor]).sort(), [["Combustível", 600], ["Fundo de maneio por justificar", 100], ["Material de Escritório", 300]]);
+});
