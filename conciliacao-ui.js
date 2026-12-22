@@ -982,7 +982,7 @@
       });
       const existentes=conciliacoesBase();
       const pagos=new Set(existentes.filter(l=>l.Tipo_Documento==="salario").map(l=>String(l.ID_Documento)));
-      rhResultado=rhCore.sugerir(data.salarios.filter(x=>!pagos.has(String(x.id_lancamento))),movs);rhResultado.movimentosElegiveis=movs;
+      const porPagar=data.salarios.filter(x=>!pagos.has(String(x.id_lancamento))&&Number(x.salario_liquido)>0);rhResultado=rhCore.sugerir(porPagar,movs);rhResultado.movimentosElegiveis=movs;rhResultado.porPagar=porPagar;rhResultado.blocosTodos=rhCore.blocos(porPagar);
       rhResultado.empresa=empresa;rhResultado.pagadora=pagadora;rhResultado.periodo=ano+"-"+String(mes).padStart(2,"0");rhResultado.periodos=periodos.map(([pa,pm])=>pa+"-"+String(pm).padStart(2,"0"));
       rhResultado.gravados=existentes.filter(l=>l.Tipo_Documento==="salario"&&norm(l.Empresa_RH)===norm(empresa)&&rhResultado.periodos.includes(String(l.Periodo_RH)));
       rhSel={sal:new Set(),lanc:new Set(),mov:new Set()};rhInd=null;
@@ -1083,7 +1083,7 @@
     if(feitos)status.textContent=feitos+" conciliação(ões) individual(is) gravada(s). "+status.textContent;
   }
   // Uma sugestão em comparação (rhSel.grupo) usa os seus próprios itens; marcar à mão volta à selecção manual.
-  const seleccaoRH=()=>{const r=rhResultado||{};const g=rhSel.grupo!=null?r.grupos?.[rhSel.grupo]:null;if(g)return {salarios:g.salarios,lancamentos:g.lancamentos||[],movimentos:g.movimentos};return {salarios:(r.pendentes||[]).filter(x=>rhSel.sal.has(String(x.id_lancamento))),lancamentos:(r.lancamentos||[]).filter(l=>rhSel.lanc.has(l.chave)),movimentos:(r.movimentosElegiveis||r.movimentosPendentes||[]).filter(m=>rhSel.mov.has(m.id))};};
+  const seleccaoRH=()=>{const r=rhResultado||{};const g=rhSel.grupo!=null?r.grupos?.[rhSel.grupo]:null;if(g)return {salarios:g.salarios,lancamentos:g.lancamentos||[],movimentos:g.movimentos};return {salarios:(r.porPagar||r.pendentes||[]).filter(x=>rhSel.sal.has(String(x.id_lancamento))),lancamentos:(r.lancamentos||[]).filter(l=>rhSel.lanc.has(l.chave)),movimentos:(r.movimentosElegiveis||r.movimentosPendentes||[]).filter(m=>rhSel.mov.has(m.id))};};
   function comparacaoHtml(cmp){
     const chip=(p,rot)=>!p?'<span class="rh-chip">'+rot+': —</span>':'<span class="rh-chip '+(p.igual?"ok":"dif")+'">'+rot+': '+(p.igual?"✓ iguais":"✗ diferença "+esc(mt(p.diferenca)))+'</span>';
     const meses=[...new Set([...cmp.meses.rh,...cmp.meses.lancamentos,...cmp.meses.banco].map(x=>x.mes))].sort();
@@ -1176,12 +1176,13 @@
   function desenharEscaloesRH(){
     const el=$("rh-salary-escaloes"); if(!el)return;
     const r=rhResultado; if(!r||estado.tab!=="salarios"){el.innerHTML="";return;}
-    const blocos=r.blocos||[], lancs=r.lancamentos||[], movs=r.movimentosElegiveis||r.movimentosPendentes||[];
+    const blocos=r.blocosTodos||r.blocos||[], lancs=r.lancamentos||[], movs=r.movimentosElegiveis||r.movimentosPendentes||[];
     const cmp=rhCore.comparar(seleccaoRH());
     const n=(k,s,p)=>k===1?"1 "+s:k+" "+p;
+    const salSug=new Map();(r.grupos||[]).forEach((g,i)=>g.salarios.forEach(x=>salSug.set(String(x.id_lancamento),i+1)));
     const blocoHtml=blocos.map(b=>{const ids=b.salarios.map(x=>String(x.id_lancamento)), todos=ids.every(i=>rhSel.sal.has(i)), algum=ids.some(i=>rhSel.sal.has(i));
       return '<details class="rh-bloco"><summary><label class="conc-check"><input type="checkbox" data-rh-bloco="'+esc(b.chave)+'" '+(todos?"checked":"")+(algum&&!todos?' data-parcial="1"':"")+'> <strong>'+esc(rhCore.nomeBloco(b,r.comEscalao))+'</strong></label><span>'+n(b.salarios.length,"salário","salários")+'</span><span class="num">'+esc(mt(b.total/100))+'</span></summary>'
-        +b.salarios.map(x=>'<label class="conc-check rh-sal"><input type="checkbox" data-rh-sal="'+esc(x.id_lancamento)+'" '+(rhSel.sal.has(String(x.id_lancamento))?"checked":"")+'> '+esc(x.codigo+" · "+x.nome)+' <span class="num">'+esc(mt(x.salario_liquido))+'</span></label>').join("")+'</details>';}).join("");
+        +b.salarios.map(x=>'<label class="conc-check rh-sal"><input type="checkbox" data-rh-sal="'+esc(x.id_lancamento)+'" '+(rhSel.sal.has(String(x.id_lancamento))?"checked":"")+'> '+esc(x.codigo+" · "+x.nome)+(salSug.has(String(x.id_lancamento))?' <small class="rh-chip" title="Já proposto numa sugestão automática (tabela abaixo). Pode confirmá-la lá ou conciliá-lo aqui à mão.">na sugestão '+salSug.get(String(x.id_lancamento))+'</small>':'')+' <span class="num">'+esc(mt(x.salario_liquido))+'</span></label>').join("")+'</details>';}).join("");
     const lancHtml=lancs.map(l=>'<label class="conc-check rh-mov"><input type="checkbox" data-rh-lanc="'+esc(l.chave)+'" '+(rhSel.lanc.has(l.chave)?"checked":"")+'> <span>'+esc(dataPt(l.data))+' · '+esc((l.descricao||l.fornecedor||"").slice(0,60))+(l.despacho?' <small>'+esc(l.despacho)+'</small>':'')+'</span> <span class="num">'+esc(mt(l.valor))+'</span></label>').join("");
     // Débitos: com salários/lançamentos escolhidos, os de valor igual ao total aparecem primeiro e os outros por proximidade
     const selN=seleccaoRH(), alvo=Math.round((selN.salarios.reduce((n,x)=>n+Number(x.salario_liquido||0),0)||selN.lancamentos.reduce((n,l)=>n+Number(l.valor||0),0))*100);
@@ -1191,7 +1192,7 @@
     const iguais=alvo?movs.filter(m=>dist(m)===0).length:0;
     const movHtml=(alvo&&!iguais?'<p class="note rh-dif">Nenhum débito livre de '+esc(mt(alvo/100))+' MT. Os mais próximos estão em cima; um lote pode ter sido pago em vários débitos (marque vários).</p>':'')+ordem.map(m=>'<label class="conc-check rh-mov'+(alvo&&dist(m)===0?' rh-igual':'')+'"><input type="checkbox" data-rh-mov="'+esc(m.id)+'" '+(rhSel.mov.has(m.id)?"checked":"")+'> '+esc(dataPt(m.data))+' · '+esc(String(m.descricao).slice(0,60))+(emSug.has(m.id)?' <small class="rh-chip">na sugestão '+emSug.get(m.id)+'</small>':'')+(alvo&&dist(m)===0?' <small class="rh-chip ok">= selecção</small>':alvo&&!rhSel.mov.has(m.id)?' <small>dif. '+esc(mt((Math.round(-m.valor*100)-alvo)/100))+'</small>':'')+' <span class="num">'+esc(mt(-m.valor))+'</span></label>').join("");
     el.innerHTML='<div class="rh-manual">'
-      +'<div><h4>Salários do RH por pagar <small>por escalão</small></h4><p class="note">'+(r.comEscalao?"Escalão lido da coluna do RH."+(r.semEscalao?" "+r.semEscalao+" salário(s) sem escalão ficam no bloco «sem escalão».":""):"")+'</p>'+(r.comEscalao?"":'<div class="rh-aviso" role="note"><strong>O RH não enviou o escalão de nenhum salário</strong>, por isso há um só bloco por mês com todos os salários. Para separar por escalão: (1) no RH, Configurações → Escalões salariais → «Aplicar escalões» aos meses; (2) no Excel do RH, o script da Consulta Salarial tem de ser o ConsultaSalarial.ts (lê a coluna «Escalão»); (3) clique «Sincronizar e comparar» de novo. Entretanto pode abrir o bloco e marcar os salários um a um.</div>')+'<div class="rh-lista">'+(blocoHtml||'<p class="note">Sem salários por conciliar nestes meses.</p>')+'</div></div>'
+      +'<div><h4>Salários do RH por pagar <small>por escalão</small></h4><p class="note">'+(r.comEscalao?"Escalão lido da coluna do RH."+(r.semEscalao?" "+r.semEscalao+" salário(s) sem escalão ficam no bloco «sem escalão».":""):"")+'</p>'+(r.comEscalao?"":'<div class="rh-aviso" role="note"><strong>O RH não enviou o escalão de nenhum salário</strong>, por isso há um só bloco por mês com todos os salários. Para separar por escalão: (1) no RH, Configurações → Escalões salariais → «Aplicar escalões» aos meses; (2) no Excel do RH, o script da Consulta Salarial tem de ser o ConsultaSalarial.ts (lê a coluna «Escalão»); (3) clique «Sincronizar e comparar» de novo. Entretanto pode abrir o bloco e marcar os salários um a um.</div>')+'<div class="rh-lista">'+(salSug.size?'<p class="note">'+n(salSug.size,"salário está","salários estão")+' também numa sugestão automática (marcado «na sugestão»). Confirme a sugestão na tabela abaixo ou concilie aqui à mão.</p>':'')+(blocoHtml||'<p class="note">Sem salários por conciliar nestes meses.</p>')+'</div></div>'
       +'<div><h4>Lançamentos de salário <small>Tesouraria, categoria Salário</small></h4><p class="note">Só se conciliam aqui. '+lancs.length+' por conciliar da '+esc(r.pagadora||r.empresa||"empresa")+'.</p><div class="rh-lista">'+(lancHtml||'<p class="note">Sem lançamentos de salário por conciliar.</p>')+'</div></div>'
       +'<div><h4>Extracto <small>débitos por conciliar</small></h4><p class="note">Lotes, aprovisionamentos ou transferências.</p><div class="rh-lista rh-movs">'+(movHtml||'<p class="note">Sem débitos livres da '+esc(r.pagadora||r.empresa||"empresa")+'.'+(r.pagadora===r.empresa?' Se estes salários foram pagos por outra empresa do grupo (ex.: pela SIR), escolha-a em «Pago por».':'')+'</p>')+'</div></div>'
       +'</div>'+comparacaoHtml(cmp)+individualHtml();
@@ -1201,7 +1202,7 @@
     const t=e.target;if(!rhResultado)return;
     if(t.matches("[data-rh-extra]")){limparRH();return;}
     if(t.dataset.rhInd!=null){const p=rhInd?.pares[Number(t.dataset.rhInd)];if(p)p.incluir=t.checked;const g=$("rh-ind-gravar");if(g){const n=rhInd.pares.filter(x=>x.incluir).length;g.textContent="Gravar "+n+" conciliação(ões) individual(is)";g.disabled=!n||!escrita();}return;}
-    if(t.dataset.rhBloco!=null){const b=(rhResultado.blocos||[]).find(x=>x.chave===t.dataset.rhBloco);b?.salarios.forEach(x=>t.checked?rhSel.sal.add(String(x.id_lancamento)):rhSel.sal.delete(String(x.id_lancamento)));}
+    if(t.dataset.rhBloco!=null){const b=(rhResultado.blocosTodos||rhResultado.blocos||[]).find(x=>x.chave===t.dataset.rhBloco);b?.salarios.forEach(x=>t.checked?rhSel.sal.add(String(x.id_lancamento)):rhSel.sal.delete(String(x.id_lancamento)));}
     else if(t.dataset.rhSal!=null)t.checked?rhSel.sal.add(t.dataset.rhSal):rhSel.sal.delete(t.dataset.rhSal);
     else if(t.dataset.rhLanc!=null)t.checked?rhSel.lanc.add(t.dataset.rhLanc):rhSel.lanc.delete(t.dataset.rhLanc);
     else if(t.dataset.rhMov!=null)t.checked?rhSel.mov.add(t.dataset.rhMov):rhSel.mov.delete(t.dataset.rhMov);
